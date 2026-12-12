@@ -3,7 +3,8 @@
 // modules, no library and no network request), and the program hands it in. It copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
 // judge reads, with the vendored make.fun library. Cinder Atlas is a maze game: chart six seeded
-// depths, gather the embers hidden in dead ends to open the Dawn Gate, dodge ash wisps, chalk
+// depths, gather the embers hidden in dead ends to open the Dawn Gate, outrun the red Cinder
+// Wisp that pathfinds the corridors to hunt you (three hearts, embers mend them), chalk
 // tried turnings and pulse the lantern for a hint, against the clock and the step count.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.

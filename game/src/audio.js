@@ -60,7 +60,7 @@ export function updateAudio(intensity) {
   if (!context || !master || context.state !== 'running') return;
   const now = context.currentTime;
   if (now < nextNoteAt) return;
-  const gap = intensity >= 2 ? 0.34 : intensity >= 1 ? 0.46 : 0.72;
+  const gap = intensity >= 3 ? 0.25 : intensity >= 2 ? 0.34 : intensity >= 1 ? 0.46 : 0.72;
   nextNoteAt = now + gap;
   if (intensity === 0 && musicStep % 2 === 1) {
     musicStep += 1;
@@ -71,7 +71,7 @@ export function updateAudio(intensity) {
   tone({
     frequency: SCALE[Math.min(SCALE.length - 1, index)],
     seconds: 0.9,
-    volume: intensity >= 2 ? 0.045 : 0.032,
+    volume: intensity >= 3 ? 0.055 : intensity >= 2 ? 0.045 : 0.032,
     type: 'triangle',
   });
   if (intensity >= 1 && musicStep % 8 === 0) {
@@ -140,9 +140,15 @@ export function playEvent(event) {
         tone({ frequency, seconds: 0.7, volume: 0.12, delay: i * 0.11, type: 'triangle' }));
       noiseBurst({ seconds: 0.6, volume: 0.03, frequency: 3200 });
       break;
-    case 'wisp':
-      tone({ frequency: 880, endFrequency: 220, seconds: 0.38, volume: 0.16, type: 'sawtooth' });
-      noiseBurst({ seconds: 0.3, volume: 0.08, frequency: 500 });
+    case 'wisp': // a heart burned away: harsh fall plus a low thud
+      tone({ frequency: 880, endFrequency: 180, seconds: 0.42, volume: 0.18, type: 'sawtooth' });
+      tone({ frequency: 110, endFrequency: 55, seconds: 0.5, volume: 0.2, type: 'sine' });
+      noiseBurst({ seconds: 0.32, volume: 0.09, frequency: 460 });
+      break;
+    case 'failed':
+      [392, 311.13, 261.63, 196].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.8, volume: 0.14, delay: i * 0.22, type: 'triangle' }));
+      noiseBurst({ seconds: 0.9, volume: 0.05, frequency: 700 });
       break;
     case 'shard':
       tone({ frequency: 1567.98, seconds: 0.28, volume: 0.09, type: 'triangle' });
@@ -161,8 +167,10 @@ export function playEvent(event) {
       tone({ frequency: 146.83, seconds: 0.22, volume: 0.09, type: 'triangle' });
       noiseBurst({ seconds: 0.07, volume: 0.03, frequency: 420 });
       break;
-    case 'wisp-near':
-      tone({ frequency: 1174.66, endFrequency: 1046.5, seconds: 0.24, volume: 0.045 });
+    case 'wisp-near': // two-note alarm, unmistakable under the music
+      tone({ frequency: 1318.5, seconds: 0.13, volume: 0.09, type: 'square' });
+      tone({ frequency: 987.77, seconds: 0.16, volume: 0.09, delay: 0.14, type: 'square' });
+      tone({ frequency: 1318.5, seconds: 0.13, volume: 0.07, delay: 0.32, type: 'square' });
       break;
     case 'pause':
     case 'ui':

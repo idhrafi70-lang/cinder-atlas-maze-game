@@ -7,7 +7,7 @@ import { render, buttonsFor, cellAtPoint } from './render.js';
 import { buildShot } from './shots.js';
 import {
   newGame, startLevel, update, walkTo, toggleChalk, useLantern, useWarp,
-  SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN,
+  SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN, SCREEN_FAILED,
 } from './world.js';
 import { findPath } from './maze.js';
 import { wakeAudio, playEvent, setSoundOn, updateAudio } from './audio.js';
@@ -56,7 +56,7 @@ function save() {
 
 function beginLevel(index) {
   startLevel(state, index);
-  status.textContent = `Depth ${index + 1}, ${state.level.name}. Gather ${state.level.embers} embers to open the Dawn Gate.`;
+  status.textContent = `Depth ${index + 1}, ${state.level.name}. Gather ${state.level.embers} embers to open the Dawn Gate. The Cinder Wisp hunts you — guard your 3 hearts.`;
 }
 
 /** A fresh atlas: every depth re-carves from a new seed. Unlocks and best
@@ -107,6 +107,7 @@ function onAction(action, point) {
     save();
   } else if (action === 'confirm') {
     if (state.screen === SCREEN_TITLE) beginLevel(state.levelIndex);
+    else if (state.screen === SCREEN_FAILED) beginLevel(state.levelIndex);
     else if (state.screen === SCREEN_WIN && state.levelIndex < LEVELS.length - 1) beginLevel(state.levelIndex + 1);
   } else if (action === 'menu' && state.helpOpen) {
     state.helpOpen = false;
@@ -158,7 +159,8 @@ if (shot) {
       ? findPath(state.maze, { x: state.player.cellX, y: state.player.cellY }, state.hoverCell)
       : [];
     if (state.soundOn) {
-      updateAudio(state.screen === SCREEN_PLAY ? (state.gateOpen ? 2 : 1) : 0);
+      updateAudio(state.screen === SCREEN_PLAY
+        ? (state.wispThreat > 0.45 ? 3 : state.gateOpen ? 2 : 1) : 0);
     }
     if (state.message && state.message !== announced) {
       announced = state.message;
@@ -171,4 +173,4 @@ if (shot) {
 }
 
 // A small handle for automated playtests; the game itself never reads it.
-window.__cinder = { state, startLevel: beginLevel, walkTo, useLantern, useWarp, toggleChalk };
+window.__cinder = { state, startLevel: beginLevel, walkTo, useLantern, useWarp, toggleChalk, update };

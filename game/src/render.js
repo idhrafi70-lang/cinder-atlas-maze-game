@@ -5,7 +5,7 @@
 import { STAGE, BOARD, SIDEBAR, LEVELS } from './config.js';
 import { cellIndex, distancesFrom } from './maze.js';
 import { cellHash } from './random.js';
-import { chartedShare, formatTime, SCREEN_TITLE, SCREEN_WIN, SCREEN_CAMPAIGN } from './world.js';
+import { chartedShare, formatTime, SCREEN_TITLE, SCREEN_WIN, SCREEN_CAMPAIGN, SCREEN_FAILED } from './world.js';
 import { currentObjective, scoreBreakdown, medalsFor, totalStars } from './score.js';
 
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -43,6 +43,9 @@ export function buttonsFor(state) {
         locked: i >= state.unlocked,
       });
     });
+  } else if (state.screen === SCREEN_FAILED) {
+    buttons.push({ id: 'restart', x: 300, y: 512, width: 240, height: 54, label: 'Retry depth ↺' });
+    buttons.push({ id: 'menu', x: 556, y: 512, width: 200, height: 54, label: 'Atlas menu' });
   } else if (state.screen === SCREEN_WIN || state.screen === SCREEN_CAMPAIGN) {
     const last = state.levelIndex >= LEVELS.length - 1;
     buttons.push({ id: last ? 'menu' : 'next', x: 300, y: 512, width: 240, height: 54, label: last ? 'Back to the atlas' : 'Next depth →' });
@@ -136,8 +139,8 @@ function drawHeader(ctx, state) {
   ctx.fillStyle = '#e8b34b';
   ctx.font = `600 17px ${SANS}`;
   const objective = state.gateOpen
-    ? 'The Dawn Gate stands open — run for the light!'
-    : `Gather ${state.level.embers} embers to open the Dawn Gate · chart the maze as you go`;
+    ? 'The Dawn Gate stands open — run for the light, the Cinder Wisp is coming!'
+    : `Gather ${state.level.embers} embers to open the Dawn Gate · dodge the hunting Cinder Wisp`;
   ctx.fillText(objective, BOARD.x + 2, 78);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#9fb4c7';
@@ -284,9 +287,9 @@ function drawMaze(ctx, state) {
   }
   for (const portal of maze.portals) drawPortal(ctx, state, geo, portal);
   drawStartMarker(ctx, state, geo);
-  for (const wisp of state.wisps) drawWisp(ctx, state, geo, wisp);
   drawPlayer(ctx, state, geo);
   if (state.screen === 'play') drawObjectiveArrow(ctx, state, geo);
+  for (const wisp of state.wisps) drawWisp(ctx, state, geo, wisp);
 
   // Particles and floating notes.
   for (const particle of state.particles) {
@@ -532,7 +535,7 @@ function drawGate(ctx, state, geo) {
   ctx.fillStyle = state.gateOpen ? 'rgba(255,214,110,0.92)' : 'rgba(16,24,36,0.88)';
   ctx.fill();
   ctx.fillStyle = state.gateOpen ? '#3a2405' : '#cfe0ee';
-  ctx.fillText(label, labelX + labelWidth / 2, labelY + 14);
+  ctx.fillText(label, labelX + labelWidth / 2, labelY + 16);
   // Ember pips over the arch: what the seal still owes, readable at a glance.
   const pipGap = cell * 0.24;
   const pipStartX = x - ((state.level.embers - 1) * pipGap) / 2;
@@ -549,31 +552,131 @@ function drawGate(ctx, state, geo) {
   ctx.restore();
 }
 
+/** The Cinder Wisp, the hunter: a red-orange flame with angry eyes, a fading
+ * ember wake, and — while it hunts — its next few corridor turns telegraphed
+ * in red dashes, so the chase is always readable and fair. The nearest
+ * hunter wears its name. Smouldering (spent after a hunt burst) it dims. */
 function drawWisp(ctx, state, geo, wisp) {
-  const x = geo.ox + wisp.x * geo.cell;
-  const y = geo.oy + wisp.y * geo.cell + Math.sin(state.time * 3.4 + wisp.phase) * geo.cell * 0.07;
-  const size = geo.cell * 0.3;
+  const cell = geo.cell;
+  const x = geo.ox + wisp.x * cell;
+  const y = geo.oy + wisp.y * cell + Math.sin(state.time * 3.4 + wisp.phase) * cell * 0.07;
+  const size = cell * 0.37;
+  const nearest = state.wisps.every((other) => other.cellsAway >= wisp.cellsAway);
   ctx.save();
-  const halo = ctx.createRadialGradient(x, y, 0, x, y, size * 2.2);
-  halo.addColorStop(0, 'rgba(120,200,255,0.5)');
-  halo.addColorStop(1, 'rgba(120,200,255,0)');
+
+  // Telegraph: the route it is about to take, dashed in red through the maze.
+  if (wisp.hunting && wisp.path.length > 0 && state.screen === 'play') {
+    ctx.strokeStyle = 'rgba(255,74,45,0.55)';
+    ctx.lineWidth = Math.max(2.5, cell * 0.1);
+    ctx.lineCap = 'round';
+    ctx.setLineDash([cell * 0.16, cell * 0.22]);
+    ctx.lineDashOffset = -state.time * cell * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, geo.oy + wisp.y * cell);
+    for (const step of wisp.path.slice(0, 7)) {
+      ctx.lineTo(geo.ox + (step.x + 0.5) * cell, geo.oy + (step.y + 0.5) * cell);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Ember wake.
+  wisp.trail.forEach((point, i) => {
+    const fade = (i + 1) / (wisp.trail.length + 1);
+    ctx.globalAlpha = fade * (wisp.smouldering ? 0.18 : 0.4);
+    ctx.fillStyle = '#ff6a3d';
+    ctx.beginPath();
+    ctx.arc(geo.ox + point.x * cell, geo.oy + point.y * cell, cell * 0.16 * fade, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+
+  // Glow: hot red-orange, pulsing faster the closer it gets.
+  const pulse = 1 + Math.sin(state.time * (wisp.hunting ? 9 : 4) + wisp.phase) * 0.12;
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, size * 2.5 * pulse);
+  halo.addColorStop(0, wisp.smouldering ? 'rgba(150,80,60,0.35)' : 'rgba(255,84,40,0.62)');
+  halo.addColorStop(0.55, 'rgba(255,60,30,0.25)');
+  halo.addColorStop(1, 'rgba(255,60,30,0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(x, y, size * 2.2, 0, Math.PI * 2);
+  ctx.arc(x, y, size * 2.5 * pulse, 0, Math.PI * 2);
   ctx.fill();
+
+  // Flame body, licking upward, tail split like a little ghost of fire.
+  const sway = Math.sin(state.time * 7 + wisp.phase) * size * 0.1;
   ctx.beginPath();
-  ctx.moveTo(x, y - size * 1.15);
-  ctx.quadraticCurveTo(x + size * 0.8, y - size * 0.1, x + size * 0.45, y + size * 0.6);
-  ctx.quadraticCurveTo(x + size * 0.2, y + size * 0.35, x, y + size * 0.85);
-  ctx.quadraticCurveTo(x - size * 0.2, y + size * 0.35, x - size * 0.45, y + size * 0.6);
-  ctx.quadraticCurveTo(x - size * 0.8, y - size * 0.1, x, y - size * 1.15);
-  ctx.fillStyle = 'rgba(140,210,255,0.88)';
+  ctx.moveTo(x + sway, y - size * 1.35);
+  ctx.quadraticCurveTo(x + size * 0.95, y - size * 0.25, x + size * 0.55, y + size * 0.55);
+  ctx.quadraticCurveTo(x + size * 0.28, y + size * 0.25, x + size * 0.12, y + size * 0.95);
+  ctx.quadraticCurveTo(x, y + size * 0.55, x - size * 0.12, y + size * 0.95);
+  ctx.quadraticCurveTo(x - size * 0.28, y + size * 0.25, x - size * 0.55, y + size * 0.55);
+  ctx.quadraticCurveTo(x - size * 0.95, y - size * 0.25, x + sway, y - size * 1.35);
+  const body = ctx.createLinearGradient(0, y - size * 1.3, 0, y + size);
+  if (wisp.smouldering) {
+    body.addColorStop(0, '#8a5a4a');
+    body.addColorStop(0.6, '#6e4438');
+    body.addColorStop(1, '#4c2e26');
+  } else {
+    body.addColorStop(0, '#ffd166');
+    body.addColorStop(0.35, '#ff8a3d');
+    body.addColorStop(0.75, '#f04a24');
+    body.addColorStop(1, '#b81f10');
+  }
+  ctx.fillStyle = body;
   ctx.fill();
-  ctx.fillStyle = '#0b2233';
-  for (const offset of [-0.22, 0.22]) {
+  ctx.strokeStyle = wisp.smouldering ? 'rgba(60,36,28,0.8)' : 'rgba(255,190,110,0.9)';
+  ctx.lineWidth = Math.max(1.5, cell * 0.04);
+  ctx.stroke();
+
+  // Angry eyes: white-hot, pupils locked on the cartographer, brows slanted.
+  const lookX = Math.max(-1, Math.min(1, (state.player.x - wisp.x) * 0.4));
+  const lookY = Math.max(-1, Math.min(1, (state.player.y - wisp.y) * 0.4));
+  for (const side of [-1, 1]) {
+    const ex = x + side * size * 0.34;
+    const ey = y - size * 0.18;
     ctx.beginPath();
-    ctx.arc(x + size * offset, y - size * 0.12, size * 0.11, 0, Math.PI * 2);
+    ctx.ellipse(ex, ey, size * 0.2, size * 0.26, 0, 0, Math.PI * 2);
+    ctx.fillStyle = wisp.smouldering ? '#d8c8bc' : '#fff6e0';
     ctx.fill();
+    ctx.beginPath();
+    ctx.arc(ex + lookX * size * 0.08, ey + lookY * size * 0.1, size * 0.11, 0, Math.PI * 2);
+    ctx.fillStyle = '#7a0d04';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(ex - side * size * 0.24, ey - size * 0.34);
+    ctx.lineTo(ex + side * size * 0.2, ey - size * 0.52);
+    ctx.strokeStyle = '#5c0a04';
+    ctx.lineWidth = Math.max(2, size * 0.14);
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+  // Jagged mouth.
+  ctx.beginPath();
+  const mouthY = y + size * 0.34;
+  ctx.moveTo(x - size * 0.3, mouthY);
+  for (let tooth = 0; tooth < 4; tooth += 1) {
+    ctx.lineTo(x - size * 0.15 + tooth * size * 0.15, mouthY + (tooth % 2 === 0 ? size * 0.14 : 0));
+  }
+  ctx.lineTo(x + size * 0.3, mouthY);
+  ctx.strokeStyle = '#5c0a04';
+  ctx.lineWidth = Math.max(1.8, size * 0.1);
+  ctx.stroke();
+
+  // Name plate on the nearest hunter, so nobody mistakes what is chasing.
+  if (nearest && state.screen === 'play') {
+    const label = wisp.smouldering ? 'CINDER WISP · SMOULDERING' : 'CINDER WISP';
+    ctx.font = `900 ${Math.max(13, cell * 0.34)}px ${SANS}`;
+    const labelWidth = ctx.measureText(label).width + 14;
+    const labelX = Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - labelWidth - 4, x - labelWidth / 2));
+    const labelY = Math.max(BOARD.y + 4, y - size * 1.35 - 27);
+    roundRect(ctx, labelX, labelY, labelWidth, 22, 11);
+    ctx.fillStyle = 'rgba(74,14,6,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,138,92,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffd9c4';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, labelX + labelWidth / 2, labelY + 14);
   }
   ctx.restore();
 }
@@ -666,6 +769,18 @@ function drawSidebar(ctx, state) {
   ctx.fillStyle = '#8fa6ba';
   ctx.font = `600 13px ${SANS}`;
   ctx.fillText('ink fills as you chart each corridor', inner, y + 60);
+  // Hearts: three, top-right of the atlas, impossible to miss.
+  ctx.textAlign = 'right';
+  ctx.font = '700 13px ' + SANS;
+  ctx.fillStyle = '#8fa6ba';
+  ctx.fillText('HEARTS', x + width - 20, y + 22);
+  ctx.font = '30px sans-serif';
+  for (let i = 0; i < state.maxHearts; i += 1) {
+    const hx = x + width - 34 - (state.maxHearts - 1 - i) * 34;
+    ctx.fillStyle = i < state.hearts ? '#ff4d4d' : 'rgba(120,80,80,0.35)';
+    ctx.fillText(i < state.hearts ? '♥' : '♡', hx, y + 54);
+  }
+  ctx.textAlign = 'left';
 
   drawMinimap(ctx, state, inner, y + 72, width - 40, 168);
 
@@ -738,7 +853,7 @@ function drawSidebar(ctx, state) {
   const objectiveCells = objective.kind === 'gate'
     ? distances[cellIndex(state.maze, state.maze.gate.x, state.maze.gate.y)]
     : objective.cells;
-  roundRect(ctx, inner - 6, y + 466, width - 28, 74, 10);
+  roundRect(ctx, inner - 6, y + 464, width - 28, 66, 10);
   ctx.fillStyle = 'rgba(255,196,92,0.08)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(232,179,75,0.35)';
@@ -760,11 +875,21 @@ function drawSidebar(ctx, state) {
   ctx.font = `700 16px ${SANS}`;
   checks.forEach((check, i) => {
     ctx.fillStyle = check.done ? '#7fd08c' : '#5f7488';
-    ctx.fillText(check.done ? '✓' : '○', inner + 4, y + 490 + i * 22);
+    ctx.fillText(check.done ? '✓' : '○', inner + 4, y + 486 + i * 20);
     ctx.fillStyle = check.done ? '#bfe8c8' : '#e8eef4';
-    ctx.fillText(check.text, inner + 30, y + 490 + i * 22);
+    ctx.fillText(check.text, inner + 30, y + 486 + i * 20);
   });
 
+  // Hunter status: how many corridor cells away the nearest Cinder Wisp is.
+  const wispNear = state.nearestWispCells <= 5 && state.screen === 'play';
+  ctx.font = `800 15px ${SANS}`;
+  ctx.fillStyle = wispNear ? '#ff8a5c' : '#c98a6a';
+  ctx.fillText(
+    state.screen === 'play'
+      ? `🔥 Cinder Wisp: ${state.nearestWispCells >= 99 ? '—' : `${state.nearestWispCells} cells away`}${wispNear ? ' — RUN!' : ''}`
+      : '🔥 The Cinder Wisp hunts every depth',
+    inner, y + 546,
+  );
   ctx.fillStyle = '#c7d5e2';
   ctx.font = `600 14px ${SANS}`;
   const lines = [
@@ -772,7 +897,7 @@ function drawSidebar(ctx, state) {
     'Space — lantern · E — warp brazier',
     'Right-click — chalk · P pause · H help',
   ];
-  lines.forEach((line, i) => ctx.fillText(line, inner, y + 554 + i * 16));
+  lines.forEach((line, i) => ctx.fillText(line, inner, y + 563 + i * 13));
 }
 
 function drawMinimap(ctx, state, x, y, width, height) {
@@ -830,10 +955,13 @@ function drawMinimap(ctx, state, x, y, width, height) {
     ctx.stroke();
   }
   for (const wisp of state.wisps) {
-    ctx.fillStyle = '#8fd0ff';
+    ctx.fillStyle = wisp.smouldering ? '#a06a55' : '#ff4a2d';
     ctx.beginPath();
-    ctx.arc(ox + wisp.x * cell, oy + wisp.y * cell, Math.max(2.5, cell * 0.26), 0, Math.PI * 2);
+    ctx.arc(ox + wisp.x * cell, oy + wisp.y * cell, Math.max(3, cell * 0.32), 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = '#ffd9c4';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
   }
   // Gate star and player dot are always charted — the goal is never hidden.
   const gx = ox + (maze.gate.x + 0.5) * cell;
@@ -859,7 +987,7 @@ function drawButtons(ctx, state, hover) {
       hover.y >= button.y && hover.y <= button.y + button.height;
     roundRect(ctx, button.x, button.y, button.width, button.height, 12);
     if (button.locked) ctx.fillStyle = 'rgba(40,48,62,0.9)';
-    else if (button.id === 'start' || button.id === 'next') ctx.fillStyle = hovered ? '#ffb84d' : '#e8a33d';
+    else if (button.id === 'start' || button.id === 'next' || (button.id === 'restart' && state.screen === SCREEN_FAILED)) ctx.fillStyle = hovered ? '#ffb84d' : '#e8a33d';
     else ctx.fillStyle = hovered ? 'rgba(72,88,110,0.95)' : 'rgba(43,55,72,0.95)';
     ctx.fill();
     ctx.strokeStyle = button.locked ? 'rgba(120,135,155,0.4)' : 'rgba(255,224,138,0.75)';
@@ -880,7 +1008,7 @@ function drawButtons(ctx, state, hover) {
       ctx.font = `600 11px ${SANS}`;
       ctx.fillText(button.sub, button.x + button.width / 2, button.y + 44);
     } else {
-      ctx.fillStyle = button.id === 'start' || button.id === 'next' ? '#33200a' : '#f2e7cf';
+      ctx.fillStyle = button.id === 'start' || button.id === 'next' || (button.id === 'restart' && state.screen === SCREEN_FAILED) ? '#33200a' : '#f2e7cf';
       ctx.font = `800 ${button.height > 50 ? 22 : 18}px ${SANS}`;
       ctx.fillText(button.label, button.x + button.width / 2, button.y + button.height / 2 + 7);
     }
@@ -906,12 +1034,13 @@ function drawTitle(ctx, state) {
     'You are the little cartographer with the lantern.',
     'Every corridor you walk inks itself onto your atlas —',
     'embers hide in dead ends, cinder shards reward the detour,',
-    'violet warp braziers fold the maze (press E), ash wisps drift',
-    'the dark (+5s a touch), and the gate stays sealed without embers.',
+    'violet warp braziers fold the maze (press E) — and the red',
+    'Cinder Wisp hunts you through the corridors: a touch costs',
+    '1 of your 3 hearts, embers mend them, none left ends the depth.',
   ];
-  lines.forEach((line, i) => ctx.fillText(line, 450, 288 + i * 26));
+  lines.forEach((line, i) => ctx.fillText(line, 450, 282 + i * 25));
   // Feature chips: the whole game on one line, readable at a glance.
-  const chips = ['6 depths', 'warp braziers', 'cinder shards', 'ash wisps', 'lantern + chalk', 'score & grades'];
+  const chips = ['6 depths', 'Cinder Wisp hunts you', '3 hearts', 'warp braziers', 'cinder shards', 'score & grades'];
   ctx.font = `700 12.5px ${SANS}`;
   const chipWidths = chips.map((chip) => ctx.measureText(chip).width + 18);
   let chipX = 450 - (chipWidths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 6) / 2;
@@ -984,14 +1113,73 @@ function drawWin(ctx, state) {
   const medals = medalsFor(state, share);
   if (medals.length > 0) {
     ctx.fillStyle = '#7fd08c';
-    ctx.font = `700 16px ${SANS}`;
-    ctx.fillText(`🏅 ${medals.join('  ·  ')}`, 490, 476);
+    let medalSize = 16;
+    ctx.font = `700 ${medalSize}px ${SANS}`;
+    const medalText = `🏅 ${medals.join('  ·  ')}`;
+    while (ctx.measureText(medalText).width > 536 && medalSize > 11) {
+      medalSize -= 1;
+      ctx.font = `700 ${medalSize}px ${SANS}`;
+    }
+    ctx.fillText(medalText, 490, 476);
   }
   const best = state.best[state.levelIndex];
   if (best) {
     ctx.fillStyle = '#8fa6ba';
     ctx.font = `600 15px ${SANS}`;
     ctx.fillText(`Best chart: ${formatTime(best.seconds)} · ${best.steps} steps · score ${(best.score || 0).toLocaleString('en-US')}`, 490, 498);
+  }
+}
+
+function drawFailed(ctx, state) {
+  ctx.fillStyle = 'rgba(20,5,4,0.55)';
+  ctx.fillRect(BOARD.x - 10, BOARD.y - 10, BOARD.width + 20, BOARD.height + 20);
+  panel(ctx, 205, 168, 570, 462, 'rgba(24,10,10,0.96)');
+  ctx.textAlign = 'center';
+  ctx.font = '54px sans-serif';
+  ctx.fillText('🔥', 490, 248);
+  ctx.fillStyle = '#ffb59d';
+  ctx.font = `700 33px ${SERIF}`;
+  ctx.fillText('THE CINDER WISP CAUGHT YOU', 490, 300);
+  ctx.fillStyle = '#e8b34b';
+  ctx.font = `italic 600 20px ${SERIF}`;
+  ctx.fillText(`${state.level.name} — the chart goes dark, but the atlas remembers.`, 490, 334);
+  ctx.font = '34px sans-serif';
+  ctx.fillStyle = 'rgba(120,80,80,0.5)';
+  ctx.fillText('♡ ♡ ♡', 490, 386);
+  ctx.fillStyle = '#f7ecd2';
+  ctx.font = `800 26px ${SANS}`;
+  ctx.fillText(`⏱ ${formatTime(state.seconds)}   👣 ${state.steps} steps   embers ${state.embersTaken}/${state.level.embers}`, 490, 432);
+  ctx.fillStyle = '#c7d5e2';
+  ctx.font = `600 17px ${SANS}`;
+  ctx.fillText('Tip: sprint the straights, warp to shake it, and strike', 490, 466);
+  ctx.fillText('while it smoulders after a long hunt. Embers mend hearts.', 490, 490);
+}
+
+/** Red pulse at the edges plus a status pill while a hunter is close —
+ * the warning you can see without looking away from the chase. */
+function drawWispWarning(ctx, state) {
+  if (state.screen !== 'play' || state.wispThreat <= 0.02) return;
+  const pulse = 0.55 + 0.45 * Math.sin(state.time * 8);
+  const alpha = state.wispThreat * (0.16 + 0.2 * pulse);
+  const edge = ctx.createRadialGradient(640, 360, 330, 640, 360, 820);
+  edge.addColorStop(0, 'rgba(255,40,20,0)');
+  edge.addColorStop(1, `rgba(255,40,20,${alpha.toFixed(3)})`);
+  ctx.fillStyle = edge;
+  ctx.fillRect(0, 0, STAGE.width, STAGE.height);
+  if (state.nearestWispCells <= 5) {
+    const label = `⚠ CINDER WISP NEAR — ${state.nearestWispCells} CELLS · ♥ ${state.hearts}/${state.maxHearts}`;
+    ctx.font = `900 19px ${SANS}`;
+    const width = ctx.measureText(label).width + 40;
+    const x = BOARD.x + (BOARD.width - width) / 2;
+    roundRect(ctx, x, BOARD.y + 12, width, 38, 19);
+    ctx.fillStyle = `rgba(96,16,6,${0.82 + 0.18 * pulse})`;
+    ctx.fill();
+    ctx.strokeStyle = '#ff8a5c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe3d3';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, BOARD.x + BOARD.width / 2, BOARD.y + 38);
   }
 }
 
@@ -1031,11 +1219,11 @@ function drawDepthBanner(ctx, state) {
 function drawHelp(ctx, state) {
   ctx.fillStyle = 'rgba(5,7,11,0.72)';
   ctx.fillRect(0, 0, STAGE.width, STAGE.height);
-  panel(ctx, 290, 92, 700, 536, 'rgba(12,16,24,0.97)');
+  panel(ctx, 290, 78, 700, 564, 'rgba(12,16,24,0.97)');
   ctx.textAlign = 'center';
   ctx.fillStyle = '#f4e3bb';
   ctx.font = `700 36px ${SERIF}`;
-  ctx.fillText('HOW TO CHART', 640, 152);
+  ctx.fillText('HOW TO CHART', 640, 138);
   ctx.textAlign = 'left';
   const rows = [
     ['Goal', 'Gather every ember, then escape through the Dawn Gate.'],
@@ -1045,12 +1233,15 @@ function drawHelp(ctx, state) {
     ['Warp', 'Stand on a violet brazier and press E to fold the maze.'],
     ['Shards', 'Cyan crystals are optional score — detours that pay.'],
     ['Chalk', 'Right-click marks a tried turning with an X.'],
-    ['Wisps', 'Blue ash wisps scatter you back along your trail, +5s.'],
+    ['Hunter', 'The red Cinder Wisp pathfinds the maze to you.'],
+    ['', 'Outrun it, warp away, or wait for it to smoulder.'],
+    ['Hearts', 'A touch costs 1 of 3 hearts and knocks you back. Embers'],
+    ['', 'mend a heart. Lose all three and the depth ends — retry.'],
     ['Score', 'Embers, shards, ink %, speed under par, untouched bonus.'],
     ['Keys', 'P pause · H help · R restart · M sound · N new atlas (title).'],
   ];
   rows.forEach(([name, text], i) => {
-    const y = 198 + i * 40;
+    const y = 192 + i * 34;
     ctx.fillStyle = '#e8b34b';
     ctx.font = `800 19px ${SANS}`;
     ctx.fillText(name, 348, y);
@@ -1061,7 +1252,7 @@ function drawHelp(ctx, state) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9fb4c7';
   ctx.font = `600 16px ${SANS}`;
-  ctx.fillText('Press H or Esc to return to the maze', 640, 604);
+  ctx.fillText('Press H or Esc to return to the maze', 640, 622);
 }
 
 function drawPaused(ctx) {
@@ -1094,6 +1285,7 @@ export function render(ctx, state, hover) {
   drawDepthBanner(ctx, state);
   if (state.screen === SCREEN_TITLE) drawTitle(ctx, state);
   if (state.screen === SCREEN_WIN || state.screen === SCREEN_CAMPAIGN) drawWin(ctx, state);
+  if (state.screen === SCREEN_FAILED) drawFailed(ctx, state);
   if (state.screen === 'play') drawMessage(ctx, state);
   drawButtons(ctx, state, hover);
   ctx.restore();
@@ -1103,6 +1295,7 @@ export function render(ctx, state, hover) {
   vignette.addColorStop(1, 'rgba(0,0,0,0.42)');
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, STAGE.width, STAGE.height);
+  drawWispWarning(ctx, state);
   if (state.paused && !state.helpOpen) drawPaused(ctx);
   if (state.helpOpen) drawHelp(ctx, state);
 }

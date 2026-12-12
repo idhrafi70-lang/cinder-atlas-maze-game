@@ -1,8 +1,8 @@
-// The living run: player, wisps, embers, the chart filling in, the clock and
-// the step count. Pure simulation — input arrives as intents, drawing and
-// sound read the state and the events it emits.
+// The living run: player, the hunting Cinder Wisps, embers, the chart filling
+// in, the clock and the step count. Pure simulation — input arrives as
+// intents, drawing and sound read the state and the events it emits.
 
-import { LEVELS, PLAYER, WISP, LANTERN, MAX_CHALK, WARP } from './config.js';
+import { LEVELS, PLAYER, WISP, HEARTS, LANTERN, MAX_CHALK, WARP } from './config.js';
 import { carveMaze, cellIndex, findPath, distancesFrom, pointInWall, isDeadEnd } from './maze.js';
 import { scoreBreakdown, gradeFor } from './score.js';
 import { makeRandom } from './random.js';
@@ -10,6 +10,7 @@ import { makeRandom } from './random.js';
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_WIN = 'win';
+export const SCREEN_FAILED = 'failed';
 export const SCREEN_CAMPAIGN = 'campaign';
 
 export function newGame(seedBase = 20261212) {
@@ -57,6 +58,10 @@ export function startLevel(state, levelIndex) {
   state.seconds = 0;
   state.steps = 0;
   state.started = false;
+  state.hearts = HEARTS;
+  state.maxHearts = HEARTS;
+  state.wispThreat = 0; // 0 calm .. 1 the wisp is on you (drives vignette + music)
+  state.nearestWispCells = 99; // BFS cells to the nearest hunter
   state.embersTaken = 0;
   state.shardsTaken = 0;
   state.wispHits = 0;
@@ -77,9 +82,16 @@ export function startLevel(state, levelIndex) {
   state.helpOpen = false;
   state.grade = '';
   state.finalScore = 0;
-  state.wisps = maze.wispHomes.map((home) => ({
-    x: home.x + 0.5, y: home.y + 0.5, cellX: home.x, cellY: home.y, path: [], phase: random() * 6.28,
+  state.wisps = maze.wispHomes.map((home, i) => ({
+    x: home.x + 0.5, y: home.y + 0.5, cellX: home.x, cellY: home.y,
+    home: { ...home }, path: [], phase: random() * 6.28,
+    // Each hunter a touch different, all slower than the player's walk.
+    speed: WISP.baseSpeed + levelIndex * WISP.speedPerDepth + i * 0.07,
+    repathAt: 0, retreatUntil: 0, holdUntil: 0, hunting: false, cellsAway: 99,
+    huntClock: i * 2.3, smoulderUntil: 0, smouldering: false,
+    trail: [],
   }));
+  state.wispGraceUntil = WISP.graceSeconds;
   state.particles = [];
   state.floaters = [];
   state.time = 0;
@@ -90,9 +102,9 @@ export function startLevel(state, levelIndex) {
   markStepped(state, maze.start.x, maze.start.y);
   state.screen = SCREEN_PLAY;
   if (levelIndex === 0) {
-    say(state, 'Move with WASD or click a corridor. Gather 3 embers, then run for the Dawn Gate.', 5);
+    say(state, 'WASD or click to move. Gather 3 embers — and dodge the Cinder Wisp: it hunts you, and a touch costs 1 of your 3 hearts.', 5.5);
   } else {
-    say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers.`, 4);
+    say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers. ${level.wisps} Cinder Wisp${level.wisps === 1 ? '' : 's'} hunt${level.wisps === 1 ? 's' : ''} you — guard your 3 hearts.`, 4.5);
   }
   return state;
 }
@@ -350,10 +362,12 @@ function onEnterCell(state, cx, cy) {
     if (!ember.taken && ember.x === cx && ember.y === cy) {
       ember.taken = true;
       state.embersTaken += 1;
+      const mended = state.hearts < state.maxHearts;
+      if (mended) state.hearts += 1; // an ember's warmth mends one heart
       state.checkpoint = { x: cx, y: cy };
       state.lanternCharges = Math.min(5, state.lanternCharges + 1);
       burst(state, cx + 0.5, cy + 0.5, '#ffb84d', 22, 2.0);
-      floater(state, cx + 0.5, cy + 0.2, `Ember ${state.embersTaken}/${state.level.embers}`);
+      floater(state, cx + 0.5, cy + 0.2, `Ember ${state.embersTaken}/${state.level.embers}${mended ? ' · +1 ♥' : ''}`);
       state.events.push('ember');
       if (state.embersTaken >= state.level.embers && !state.gateOpen) {
         state.gateOpen = true;
@@ -361,7 +375,7 @@ function onEnterCell(state, cx, cy) {
         say(state, 'Every ember gathered — the Dawn Gate stands open!', 4);
         state.events.push('gate-open');
       } else {
-        say(state, `Ember gathered (${state.embersTaken}/${state.level.embers}). Lantern refilled.`);
+        say(state, `Ember gathered (${state.embersTaken}/${state.level.embers}). Lantern refilled${mended ? ', a heart mended' : ''}.`);
       }
     }
   }
@@ -403,71 +417,181 @@ function winLevel(state) {
   say(state, 'Through the Dawn Gate!', 5);
 }
 
-function moveWisps(state, dt) {
-  if (state.time < (state.wispFreezeUntil || 0)) return;
+/** The knockback a touch lands: shoved away from the wisp until a wall says
+ * no, so a hit costs ground and a heart — never a teleport across the maze. */
+function knockPlayerBack(state, wisp) {
   const player = state.player;
+  let dx = player.x - wisp.x;
+  let dy = player.y - wisp.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 0.01) { dx = -player.facing; dy = 0; } else { dx /= length; dy /= length; }
+  for (let step = 0; step < 12; step += 1) {
+    const nx = player.x + dx * 0.09;
+    const ny = player.y + dy * 0.09;
+    if (collides(state, nx, ny)) break;
+    player.x = nx;
+    player.y = ny;
+  }
+  const cellX = Math.floor(player.x);
+  const cellY = Math.floor(player.y);
+  if (cellX !== player.cellX || cellY !== player.cellY) {
+    player.cellX = cellX;
+    player.cellY = cellY;
+    markStepped(state, cellX, cellY);
+    onEnterCell(state, cellX, cellY);
+  }
+}
+
+function failLevel(state) {
+  state.screen = SCREEN_FAILED;
+  state.wispThreat = 0;
+  burst(state, state.player.x, state.player.y, '#ff5a3c', 40, 2.6);
+  burst(state, state.player.x, state.player.y, '#ffb84d', 24, 1.8);
+  say(state, 'The Cinder Wisp caught you — the chart goes dark.', 6);
+  state.events.push('failed');
+}
+
+/** The Cinder Wisps hunt. Each one BFS-pathfinds the real corridors to the
+ * player's cell (re-plotted a few times a second, so cutting a corner or
+ * warping genuinely shakes it), patrols slowly until the lantern is within
+ * smell range, and flees home after landing a touch. A touch costs one of
+ * three hearts, knocks the cartographer back, and grants brief immunity;
+ * the last heart ends the depth, retryable at once. */
+function moveWisps(state, dt) {
+  const player = state.player;
+  const huntRange = WISP.huntRange + state.levelIndex * 2;
+  // One BFS from the player prices every hunter's distance through the maze.
+  const fromPlayer = distancesFrom(state.maze, { x: player.cellX, y: player.cellY });
+  let nearestCells = 99;
+  let anyHunting = false;
+
   for (const wisp of state.wisps) {
-    if (wisp.path.length === 0) {
-      // Drift to a far cell, preferring routes that cross the player's chart.
-      const distances = distancesFrom(state.maze, { x: wisp.cellX, y: wisp.cellY });
-      const far = state.maze.cells.filter(
-        (cell) => distances[cellIndex(state.maze, cell.x, cell.y)] >= 9,
-      );
-      const target = far[Math.floor(state.random() * far.length)] ?? state.maze.gate;
-      wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, target);
+    const cellsAway = fromPlayer[cellIndex(state.maze, wisp.cellX, wisp.cellY)];
+    wisp.cellsAway = cellsAway < 0 ? 99 : cellsAway;
+    nearestCells = Math.min(nearestCells, wisp.cellsAway);
+    const retreating = state.time < wisp.retreatUntil;
+    const grace = !state.started || state.time < state.wispGraceUntil;
+    // Hunt in bursts: after burning bright a while the wisp must smoulder —
+    // slow, dim, scent lost — which is the player's window to break away.
+    wisp.smouldering = state.time < wisp.smoulderUntil;
+    wisp.hunting = !retreating && !grace && !wisp.smouldering && wisp.cellsAway <= huntRange;
+    if (wisp.hunting) {
+      wisp.huntClock += dt;
+      if (wisp.huntClock >= WISP.huntBurstSeconds) {
+        wisp.huntClock = 0;
+        wisp.smoulderUntil = state.time + WISP.smoulderSeconds;
+        wisp.smouldering = true;
+        wisp.hunting = false;
+        wisp.path = [];
+        wisp.repathAt = 0;
+        floater(state, wisp.x, wisp.y - 0.5, 'it smoulders… run!', '#ffb84d');
+      }
+    } else if (!retreating) {
+      wisp.huntClock = Math.max(0, wisp.huntClock - dt * 0.5);
     }
-    const target = wisp.path[0];
-    if (target) {
-      const tx = target.x + 0.5 - wisp.x;
-      const ty = target.y + 0.5 - wisp.y;
-      const length = Math.hypot(tx, ty);
-      if (length < 0.05) {
-        wisp.cellX = target.x;
-        wisp.cellY = target.y;
-        wisp.path.shift();
-      } else {
-        wisp.x += (tx / length) * WISP.speed * dt;
-        wisp.y += (ty / length) * WISP.speed * dt;
-        wisp.cellX = Math.floor(wisp.x);
-        wisp.cellY = Math.floor(wisp.y);
+    if (wisp.hunting) anyHunting = true;
+
+    // Ember trail: where the hunter has just been, drawn as a fading wake.
+    const lastTrail = wisp.trail[wisp.trail.length - 1];
+    if (!lastTrail || Math.hypot(wisp.x - lastTrail.x, wisp.y - lastTrail.y) > 0.22) {
+      wisp.trail.push({ x: wisp.x, y: wisp.y });
+      if (wisp.trail.length > 14) wisp.trail.shift();
+    }
+
+    if (state.time >= wisp.holdUntil) {
+      if (state.time >= wisp.repathAt || wisp.path.length === 0) {
+        wisp.repathAt = state.time + WISP.repathSeconds;
+        if (retreating) {
+          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, wisp.home);
+        } else if (wisp.hunting) {
+          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY },
+            { x: player.cellX, y: player.cellY });
+        } else if (wisp.path.length === 0) {
+          // Patrol: drift to a far cell until the lantern comes in range.
+          const distances = distancesFrom(state.maze, { x: wisp.cellX, y: wisp.cellY });
+          const far = state.maze.cells.filter(
+            (cell) => distances[cellIndex(state.maze, cell.x, cell.y)] >= 9,
+          );
+          const target = far[Math.floor(state.random() * far.length)] ?? state.maze.gate;
+          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, target);
+        }
+      }
+      // Steer cell centre to cell centre; in the player's own cell (or the
+      // next one) lunge straight at the lantern.
+      let tx;
+      let ty;
+      const next = wisp.path[0];
+      if (next) { tx = next.x + 0.5; ty = next.y + 0.5; }
+      else if (wisp.hunting) { tx = player.x; ty = player.y; }
+      if (tx !== undefined) {
+        const dx = tx - wisp.x;
+        const dy = ty - wisp.y;
+        const length = Math.hypot(dx, dy);
+        const speed = retreating ? wisp.speed * 1.6
+          : wisp.hunting ? wisp.speed
+          : wisp.smouldering ? wisp.speed * 0.35 : wisp.speed * 0.55;
+        if (length < 0.05) {
+          if (next) { wisp.cellX = next.x; wisp.cellY = next.y; wisp.path.shift(); }
+        } else {
+          const step = Math.min(length, speed * dt);
+          wisp.x += (dx / length) * step;
+          wisp.y += (dy / length) * step;
+          wisp.cellX = Math.floor(wisp.x);
+          wisp.cellY = Math.floor(wisp.y);
+        }
       }
     }
-    // A cold draught warns before the touch: the wisp you can feel coming.
-    const gap = Math.hypot(wisp.x - player.x, wisp.y - player.y);
-    if (gap < 2.3 && gap >= 0.48 && state.started && state.time - state.wispWarnedAt > 3.5) {
-      state.wispWarnedAt = state.time;
-      floater(state, player.x, player.y - 0.55, 'Ash wisp near!', '#8fd0ff');
-      state.events.push('wisp-near');
-    }
-    if (state.random() < dt * 6) {
+
+    // Cinder sparks shed as it flies.
+    if (state.random() < dt * (wisp.hunting ? 14 : 6)) {
       state.particles.push({
-        x: wisp.x, y: wisp.y + 0.25,
-        vx: (state.random() - 0.5) * 0.3, vy: 0.35,
-        life: 0.7, age: 0, colour: '#8fd0ff', size: 0.045,
+        x: wisp.x + (state.random() - 0.5) * 0.3, y: wisp.y + 0.25,
+        vx: (state.random() - 0.5) * 0.3, vy: 0.4,
+        life: 0.65, age: 0, colour: wisp.hunting ? '#ff7a45' : '#c96a4a', size: 0.05,
       });
     }
-    const touching = gap < 0.48;
-    if (touching && state.started && state.time > player.invulnerableUntil && state.screen === SCREEN_PLAY) {
-      state.seconds += WISP.touchPenaltySeconds;
+
+    const gap = Math.hypot(wisp.x - player.x, wisp.y - player.y);
+    // The warning: close through the corridors, not just through a wall.
+    if (wisp.hunting && wisp.cellsAway <= WISP.warnCells && gap >= 0.55
+        && state.time - state.wispWarnedAt > 2.8) {
+      state.wispWarnedAt = state.time;
+      floater(state, player.x, player.y - 0.6, 'CINDER WISP NEAR!', '#ff8a5c');
+      say(state, 'The Cinder Wisp is near — run, or break its line through a turning!', 2.2);
+      state.events.push('wisp-near');
+    }
+
+    const touching = gap < 0.46 && !wisp.smouldering;
+    if (touching && state.started && state.time > player.invulnerableUntil
+        && state.screen === SCREEN_PLAY) {
+      state.hearts -= 1;
       state.wispHits += 1;
       state.shakeUntil = state.time + 0.45;
-      // Scattered back along your own ink trail — a real cost, never a reset.
-      const backIndex = state.trail[Math.max(0, state.trail.length - 9)];
-      const backCell = { x: backIndex % state.maze.cols, y: Math.floor(backIndex / state.maze.cols) };
-      player.x = backCell.x + 0.5;
-      player.y = backCell.y + 0.5;
-      player.cellX = backCell.x;
-      player.cellY = backCell.y;
-      player.invulnerableUntil = state.time + 2.5;
-      state.wispFreezeUntil = state.time + 1.6; // wisps hang back after a scatter
-      for (const other of state.wisps) other.path = [];
+      player.invulnerableUntil = state.time + 2.2;
+      // The hunter recoils home; its pack hangs back a beat. You get air.
+      wisp.retreatUntil = state.time + WISP.retreatSeconds;
+      wisp.path = [];
+      wisp.repathAt = 0;
+      for (const other of state.wisps) {
+        if (other !== wisp) other.holdUntil = state.time + 1.0;
+      }
       state.walkPath = [];
-      burst(state, player.x, player.y, '#8fd0ff', 20, 1.8);
-      floater(state, player.x, player.y - 0.4, `+${WISP.touchPenaltySeconds}s — ash wisp!`, '#8fd0ff');
-      say(state, 'An ash wisp scatters you back along your trail. +5 seconds.');
+      burst(state, player.x, player.y, '#ff5a3c', 26, 2.1);
+      burst(state, wisp.x, wisp.y, '#ffb84d', 14, 1.6);
+      floater(state, player.x, player.y - 0.45,
+        state.hearts > 0 ? `-1 ♥ · ${state.hearts} left` : '-1 ♥ · none left!', '#ff8a5c');
       state.events.push('wisp');
+      knockPlayerBack(state, wisp);
+      if (state.screen !== SCREEN_PLAY) return; // knocked through the gate
+      if (state.hearts <= 0) { failLevel(state); return; }
+      say(state, `The Cinder Wisp burns you! ${state.hearts} heart${state.hearts === 1 ? '' : 's'} left — it recoils, run!`, 3);
     }
   }
+
+  state.nearestWispCells = nearestCells;
+  state.wispThreat = anyHunting
+    ? Math.max(0, Math.min(1, (8 - nearestCells) / 6))
+    : 0;
 }
 
 /** Advance the run. Intent: {dx, dy, sprint} held this frame. */

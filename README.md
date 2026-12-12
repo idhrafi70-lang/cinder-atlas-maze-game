@@ -9,11 +9,19 @@
 You are the little cartographer with the lantern. Six seeded depths of maze
 wait below, each larger and darker than the last. Every corridor you walk
 inks itself onto your atlas (the map at the right fills as you go), but the
-embers you need hide in dead ends worth the detour, ash wisps drift the
-corridors — a touch scatters you back along your trail and costs five
-seconds — and the Dawn Gate stays sealed until every ember is gathered.
-Each run is timed and step-counted, graded with stars against par, and your
-best chart of every depth is kept.
+embers you need hide in dead ends worth the detour, and the Dawn Gate stays
+sealed until every ember is gathered. Each run is timed and step-counted,
+graded with stars against par, and your best chart of every depth is kept.
+
+And something hunts you down there. From the very first depth the **Cinder
+Wisp** — a red flame with angry eyes — pathfinds the real corridors to your
+lantern, its next turns telegraphed in red dashes and a warning burning at
+the edge of the screen as it closes in. A touch costs one of your **three
+hearts** and knocks you back while it recoils home; embers mend a heart,
+and losing the last one ends the depth (retry at once). Deeper depths field
+more wisps, each faster than the last — always slower than your sprint,
+though. Outrun it, warp to shake it, or strike while it **smoulders**,
+spent and harmless after a long hunt.
 
 Tools of the trade:
 
@@ -27,7 +35,7 @@ Tools of the trade:
 - **Click-to-walk** — hover previews the dotted route, click and the
   cartographer walks it; WASD / arrow keys move by hand, Shift sprints.
 - **Score & grades** — embers, shards, ink, speed under par and an
-  untouched bonus, graded S/A/B/C with medals on the victory panel.
+  untouched-by-cinder bonus, graded S/A/B/C with medals on the victory panel.
 - **New atlas** (N on the title) — re-carve all six depths from a fresh
   seed; unlocks and best charts stay. P pauses, H opens help.
 

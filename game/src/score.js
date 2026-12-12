@@ -60,7 +60,7 @@ export function gradeFor(state, chartedShareValue) {
 /** Medals earned this run, in display order. */
 export function medalsFor(state, chartedShareValue) {
   const medals = [];
-  if (state.wispHits === 0 && state.level.wisps > 0) medals.push('Untouched by ash');
+  if (state.wispHits === 0 && state.level.wisps > 0) medals.push('Untouched by cinder');
   if (chartedShareValue >= 0.7) medals.push('Master cartographer');
   if (state.shardsTaken >= state.level.shards) medals.push('Every shard found');
   if (state.seconds <= state.level.par) medals.push('Under par');
