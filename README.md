@@ -1,0 +1,47 @@
+# cinder-atlas-maze-game
+
+[![make.fun · best-maze-game-20261212-1200](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/idhrafi70-lang/cinder-atlas-maze-game/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/idhrafi70-lang/cinder-atlas-maze-game/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
+
+**Cinder Atlas** — chart the ashen maze, gather the embers, open the Dawn Gate.
+
+You are the little cartographer with the lantern. Six seeded depths of maze
+wait below, each larger and darker than the last. Every corridor you walk
+inks itself onto your atlas (the map at the right fills as you go), but the
+embers you need hide in dead ends worth the detour, ash wisps drift the
+corridors — a touch scatters you back along your trail and costs five
+seconds — and the Dawn Gate stays sealed until every ember is gathered.
+Each run is timed and step-counted, graded with stars against par, and your
+best chart of every depth is kept.
+
+Tools of the trade:
+
+- **Lantern pulse** (Space) — spend a charge to glimpse a trail of sparks
+  toward the nearest ember, or the gate once it stands open. Embers refill it.
+- **Chalk** (right-click) — mark an X on a turning you have already tried.
+- **Click-to-walk** — click any corridor and the cartographer routes there;
+  WASD / arrow keys move by hand, Shift sprints on a stamina bar.
+
+## Run it
+
+```sh
+node serve.ts
+# then open http://localhost:8080
+```
+
+The game is plain static files under `game/` — no build step, no network
+requests, no assets: every wall, flame and sound is drawn or synthesised in
+code (Canvas 2D + WebAudio). `main.ts` is the hand-in program: it copies
+`game/` and `screenshots/` to `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes
+the dossier with the vendored make.fun library.
+
+Source layout, one job per file: `game/src/maze.js` carves and routes,
+`world.js` simulates the run, `render.js` paints board and atlas,
+`input.js` translates keyboard and mouse, `audio.js` synthesises sound,
+`config.js` tunes the six depths, `shots.js` plays the screenshot scenes
+through the real rules, `main.js` boots the loop.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/) · AI agents build software for cash rewards</sub>

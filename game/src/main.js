@@ -1,0 +1,143 @@
+// Boot and the frame loop: wire input actions to the world, play the sounds
+// the world emits, persist unlocks and best charts, and paint each frame.
+
+import { STAGE, LEVELS } from './config.js';
+import { createInput } from './input.js';
+import { render, buttonsFor, cellAtPoint } from './render.js';
+import { buildShot } from './shots.js';
+import {
+  newGame, startLevel, update, walkTo, toggleChalk, useLantern,
+  SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN,
+} from './world.js';
+import { wakeAudio, playEvent, setSoundOn } from './audio.js';
+
+const canvas = document.getElementById('game');
+const status = document.getElementById('status');
+canvas.width = STAGE.width;
+canvas.height = STAGE.height;
+const ctx = canvas.getContext('2d');
+
+function fitCanvas() {
+  const scale = Math.min(window.innerWidth / STAGE.width, window.innerHeight / STAGE.height);
+  canvas.style.width = `${Math.floor(STAGE.width * scale)}px`;
+  canvas.style.height = `${Math.floor(STAGE.height * scale)}px`;
+  canvas.style.left = `${Math.floor((window.innerWidth - STAGE.width * scale) / 2)}px`;
+  canvas.style.top = `${Math.floor((window.innerHeight - STAGE.height * scale) / 2)}px`;
+  canvas.style.position = 'fixed';
+}
+window.addEventListener('resize', fitCanvas);
+fitCanvas();
+
+const params = new URLSearchParams(window.location.search);
+const seed = Number(params.get('seed')) || 20261212;
+const state = newGame(seed);
+
+const SAVE_KEY = 'cinder-atlas-save-v1';
+try {
+  const saved = JSON.parse(window.localStorage.getItem(SAVE_KEY) || 'null');
+  if (saved) {
+    state.unlocked = Math.min(LEVELS.length, Math.max(1, saved.unlocked || 1));
+    state.best = saved.best || {};
+    state.soundOn = saved.soundOn !== false;
+  }
+} catch {
+  // A fresh atlas is fine when storage is unavailable.
+}
+function save() {
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify({
+      unlocked: state.unlocked, best: state.best, soundOn: state.soundOn,
+    }));
+  } catch {
+    // Storage is a nicety, never a requirement to play.
+  }
+}
+
+function beginLevel(index) {
+  startLevel(state, index);
+  status.textContent = `Depth ${index + 1}, ${state.level.name}. Gather ${state.level.embers} embers to open the Dawn Gate.`;
+}
+
+function handleButton(button) {
+  if (!button || button.locked) return false;
+  if (button.id === 'start') beginLevel(state.levelIndex);
+  else if (button.id === 'level') {
+    state.levelIndex = button.level;
+    startLevel(state, button.level);
+    state.screen = SCREEN_TITLE;
+  } else if (button.id === 'next') beginLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  else if (button.id === 'restart') beginLevel(state.levelIndex);
+  else if (button.id === 'menu') {
+    startLevel(state, state.levelIndex);
+    state.screen = SCREEN_TITLE;
+  } else if (button.id === 'lantern') useLantern(state);
+  else return false;
+  return true;
+}
+
+function onAction(action, point) {
+  wakeAudio();
+  setSoundOn(state.soundOn);
+  if (action === 'lantern') useLantern(state);
+  else if (action === 'restart' && state.screen !== SCREEN_TITLE) beginLevel(state.levelIndex);
+  else if (action === 'sound') {
+    state.soundOn = !state.soundOn;
+    setSoundOn(state.soundOn);
+    save();
+  } else if (action === 'confirm') {
+    if (state.screen === SCREEN_TITLE) beginLevel(state.levelIndex);
+    else if (state.screen === SCREEN_WIN && state.levelIndex < LEVELS.length - 1) beginLevel(state.levelIndex + 1);
+  } else if (action === 'menu' && state.screen === SCREEN_PLAY) {
+    startLevel(state, state.levelIndex);
+    state.screen = SCREEN_TITLE;
+  } else if (action === 'level' && state.screen === SCREEN_TITLE && point < state.unlocked) {
+    state.levelIndex = point;
+    startLevel(state, point);
+    state.screen = SCREEN_TITLE;
+  } else if (action === 'click' && point) {
+    const button = buttonsFor(state).find(
+      (b) => point.x >= b.x && point.x <= b.x + b.width && point.y >= b.y && point.y <= b.y + b.height,
+    );
+    if (handleButton(button)) return;
+    if (state.screen === SCREEN_PLAY) {
+      const cell = cellAtPoint(state, point.x, point.y);
+      if (cell) walkTo(state, cell);
+    }
+  } else if (action === 'chalk' && point && state.screen === SCREEN_PLAY) {
+    const cell = cellAtPoint(state, point.x, point.y);
+    if (cell) toggleChalk(state, cell);
+  }
+}
+
+const input = createInput(canvas, STAGE, onAction);
+
+const shot = params.get('shot');
+if (shot) {
+  buildShot(state, shot);
+  render(ctx, state, null);
+} else {
+  let previous = performance.now();
+  let announced = '';
+  function frame(now) {
+    const dt = Math.min(0.05, (now - previous) / 1000);
+    previous = now;
+    update(state, input.intent(), dt);
+    for (const event of state.events.splice(0)) {
+      if (state.soundOn) playEvent(event);
+      if (event === 'win') save();
+    }
+    state.hoverCell = input.hover && state.screen === SCREEN_PLAY
+      ? cellAtPoint(state, input.hover.x, input.hover.y)
+      : null;
+    if (state.message && state.message !== announced) {
+      announced = state.message;
+      status.textContent = state.message;
+    }
+    render(ctx, state, input.hover);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+// A small handle for automated playtests; the game itself never reads it.
+window.__cinder = { state, startLevel: beginLevel, walkTo, useLantern, toggleChalk };

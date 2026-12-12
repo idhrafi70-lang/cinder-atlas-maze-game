@@ -1,0 +1,128 @@
+// Every sound is synthesised with WebAudio — no audio files, no network.
+// The context wakes on the first key press or click, as browsers require.
+
+let context = null;
+let master = null;
+let ambientNodes = null;
+
+export function wakeAudio() {
+  if (context) {
+    if (context.state === 'suspended') context.resume();
+    return;
+  }
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) return;
+  context = new AudioCtor();
+  master = context.createGain();
+  master.gain.value = 0.5;
+  master.connect(context.destination);
+  startAmbient();
+}
+
+function startAmbient() {
+  // A low two-note drone, quiet enough to sit under everything.
+  const gain = context.createGain();
+  gain.gain.value = 0.028;
+  const filter = context.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 420;
+  gain.connect(filter).connect(master);
+  const oscillators = [110, 164.81].map((frequency) => {
+    const osc = context.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = frequency;
+    osc.connect(gain);
+    osc.start();
+    return osc;
+  });
+  const lfo = context.createOscillator();
+  lfo.frequency.value = 0.07;
+  const lfoGain = context.createGain();
+  lfoGain.gain.value = 0.012;
+  lfo.connect(lfoGain).connect(gain.gain);
+  lfo.start();
+  ambientNodes = { gain, oscillators, lfo };
+}
+
+export function setSoundOn(on) {
+  if (master) master.gain.value = on ? 0.5 : 0;
+}
+
+function tone({ frequency, endFrequency, type = 'sine', seconds = 0.18, volume = 0.2, delay = 0 }) {
+  if (!context || !master) return;
+  const start = context.currentTime + delay;
+  const osc = context.createOscillator();
+  const gain = context.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(frequency, start);
+  if (endFrequency) osc.frequency.exponentialRampToValueAtTime(endFrequency, start + seconds);
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(volume, start + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+  osc.connect(gain).connect(master);
+  osc.start(start);
+  osc.stop(start + seconds + 0.05);
+}
+
+function noiseBurst({ seconds = 0.08, volume = 0.05, frequency = 900, delay = 0 }) {
+  if (!context || !master) return;
+  const start = context.currentTime + delay;
+  const frames = Math.max(1, Math.floor(context.sampleRate * seconds));
+  const buffer = context.createBuffer(1, frames, context.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / frames);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  const filter = context.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.value = frequency;
+  const gain = context.createGain();
+  gain.gain.value = volume;
+  source.connect(filter).connect(gain).connect(master);
+  source.start(start);
+}
+
+/** Play the sound for one world event. */
+export function playEvent(event) {
+  if (!context) return;
+  switch (event) {
+    case 'step':
+      noiseBurst({ seconds: 0.05, volume: 0.018, frequency: 620 + Math.random() * 240 });
+      break;
+    case 'walk-order':
+      tone({ frequency: 740, seconds: 0.07, volume: 0.05, type: 'triangle' });
+      break;
+    case 'chalk':
+      noiseBurst({ seconds: 0.09, volume: 0.06, frequency: 2400 });
+      break;
+    case 'hint':
+      tone({ frequency: 523.25, seconds: 0.35, volume: 0.08 });
+      tone({ frequency: 783.99, seconds: 0.4, volume: 0.07, delay: 0.09 });
+      tone({ frequency: 1046.5, seconds: 0.45, volume: 0.05, delay: 0.18 });
+      break;
+    case 'ember':
+      [659.25, 880, 1318.5].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.32, volume: 0.13, delay: i * 0.07, type: 'triangle' }));
+      break;
+    case 'gate-open':
+      [392, 523.25, 659.25, 783.99].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.7, volume: 0.12, delay: i * 0.11, type: 'triangle' }));
+      noiseBurst({ seconds: 0.6, volume: 0.03, frequency: 3200 });
+      break;
+    case 'wisp':
+      tone({ frequency: 880, endFrequency: 220, seconds: 0.38, volume: 0.16, type: 'sawtooth' });
+      noiseBurst({ seconds: 0.3, volume: 0.08, frequency: 500 });
+      break;
+    case 'denied':
+      tone({ frequency: 196, seconds: 0.16, volume: 0.1, type: 'square' });
+      tone({ frequency: 185, seconds: 0.2, volume: 0.09, type: 'square', delay: 0.1 });
+      break;
+    case 'win':
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.85, volume: 0.14, delay: i * 0.13, type: 'triangle' }));
+      tone({ frequency: 261.63, seconds: 1.2, volume: 0.08, delay: 0.1 });
+      break;
+    default:
+      break;
+  }
+}
