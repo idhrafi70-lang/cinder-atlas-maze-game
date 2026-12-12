@@ -19,9 +19,17 @@ Tools of the trade:
 
 - **Lantern pulse** (Space) — spend a charge to glimpse a trail of sparks
   toward the nearest ember, or the gate once it stands open. Embers refill it.
+- **Warp braziers** (E) — a violet pair in every depth; stand on one and
+  press E to fold the maze and step out at its twin.
+- **Cinder shards** — optional cyan crystals in the dead ends the embers
+  did not claim; detours that pay score.
 - **Chalk** (right-click) — mark an X on a turning you have already tried.
-- **Click-to-walk** — click any corridor and the cartographer routes there;
-  WASD / arrow keys move by hand, Shift sprints on a stamina bar.
+- **Click-to-walk** — hover previews the dotted route, click and the
+  cartographer walks it; WASD / arrow keys move by hand, Shift sprints.
+- **Score & grades** — embers, shards, ink, speed under par and an
+  untouched bonus, graded S/A/B/C with medals on the victory panel.
+- **New atlas** (N on the title) — re-carve all six depths from a fresh
+  seed; unlocks and best charts stay. P pauses, H opens help.
 
 ## Run it
 
@@ -37,10 +45,11 @@ code (Canvas 2D + WebAudio). `main.ts` is the hand-in program: it copies
 the dossier with the vendored make.fun library.
 
 Source layout, one job per file: `game/src/maze.js` carves and routes,
-`world.js` simulates the run, `render.js` paints board and atlas,
-`input.js` translates keyboard and mouse, `audio.js` synthesises sound,
-`config.js` tunes the six depths, `shots.js` plays the screenshot scenes
-through the real rules, `main.js` boots the loop.
+`world.js` simulates the run, `score.js` grades it, `render.js` paints
+board and atlas, `input.js` translates keyboard and mouse, `audio.js`
+synthesises sound and the adaptive music, `config.js` tunes the six
+depths, `shots.js` plays the screenshot scenes through the real rules,
+`main.js` boots the loop.
 
 ---
 

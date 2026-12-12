@@ -26,6 +26,10 @@ export function createInput(canvas, stage, onAction) {
     if (event.repeat) return;
     held.add(event.code);
     if (event.code === 'Space') onAction('lantern');
+    else if (event.code === 'KeyE') onAction('warp');
+    else if (event.code === 'KeyP') onAction('pause');
+    else if (event.code === 'KeyH') onAction('help');
+    else if (event.code === 'KeyN') onAction('new-seed');
     else if (event.code === 'KeyR') onAction('restart');
     else if (event.code === 'KeyM') onAction('sound');
     else if (event.code === 'Enter') onAction('confirm');

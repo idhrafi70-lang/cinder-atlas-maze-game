@@ -48,6 +48,37 @@ export function setSoundOn(on) {
   if (master) master.gain.value = on ? 0.5 : 0;
 }
 
+// A slow pentatonic pluck line under the drone. Intensity 0 (title) picks
+// sparse low notes; 1 (charting) adds the middle register; 2 (gate open)
+// runs brighter and a step faster — the run's own tension, in music.
+const SCALE = [220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33];
+const PATTERN = [0, 2, 4, 3, 5, 4, 2, 1, 0, 2, 4, 6, 5, 4, 3, 2];
+let musicStep = 0;
+let nextNoteAt = 0;
+
+export function updateAudio(intensity) {
+  if (!context || !master || context.state !== 'running') return;
+  const now = context.currentTime;
+  if (now < nextNoteAt) return;
+  const gap = intensity >= 2 ? 0.34 : intensity >= 1 ? 0.46 : 0.72;
+  nextNoteAt = now + gap;
+  if (intensity === 0 && musicStep % 2 === 1) {
+    musicStep += 1;
+    return; // title screen breathes: half the notes, twice the air
+  }
+  const index = PATTERN[musicStep % PATTERN.length] + (intensity >= 2 ? 2 : 0);
+  musicStep += 1;
+  tone({
+    frequency: SCALE[Math.min(SCALE.length - 1, index)],
+    seconds: 0.9,
+    volume: intensity >= 2 ? 0.045 : 0.032,
+    type: 'triangle',
+  });
+  if (intensity >= 1 && musicStep % 8 === 0) {
+    tone({ frequency: 110, seconds: 1.6, volume: 0.035, type: 'sine' });
+  }
+}
+
 function tone({ frequency, endFrequency, type = 'sine', seconds = 0.18, volume = 0.2, delay = 0 }) {
   if (!context || !master) return;
   const start = context.currentTime + delay;
@@ -112,6 +143,30 @@ export function playEvent(event) {
     case 'wisp':
       tone({ frequency: 880, endFrequency: 220, seconds: 0.38, volume: 0.16, type: 'sawtooth' });
       noiseBurst({ seconds: 0.3, volume: 0.08, frequency: 500 });
+      break;
+    case 'shard':
+      tone({ frequency: 1567.98, seconds: 0.28, volume: 0.09, type: 'triangle' });
+      tone({ frequency: 2093, seconds: 0.34, volume: 0.06, delay: 0.06, type: 'triangle' });
+      break;
+    case 'brazier':
+      tone({ frequency: 587.33, seconds: 0.3, volume: 0.05 });
+      tone({ frequency: 880, seconds: 0.36, volume: 0.04, delay: 0.08 });
+      break;
+    case 'portal':
+      tone({ frequency: 392, endFrequency: 1568, seconds: 0.42, volume: 0.11, type: 'triangle' });
+      tone({ frequency: 1568, endFrequency: 523.25, seconds: 0.4, volume: 0.08, delay: 0.16, type: 'triangle' });
+      noiseBurst({ seconds: 0.4, volume: 0.035, frequency: 2800 });
+      break;
+    case 'dead-end':
+      tone({ frequency: 146.83, seconds: 0.22, volume: 0.09, type: 'triangle' });
+      noiseBurst({ seconds: 0.07, volume: 0.03, frequency: 420 });
+      break;
+    case 'wisp-near':
+      tone({ frequency: 1174.66, endFrequency: 1046.5, seconds: 0.24, volume: 0.045 });
+      break;
+    case 'pause':
+    case 'ui':
+      tone({ frequency: 659.25, seconds: 0.1, volume: 0.05, type: 'triangle' });
       break;
     case 'denied':
       tone({ frequency: 196, seconds: 0.16, volume: 0.1, type: 'square' });

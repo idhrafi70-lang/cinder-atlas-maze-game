@@ -3,7 +3,7 @@
 // gate) at a fixed step, so the frame is what a real run looks like and the
 // same seed always gives the same frame. Nothing is staged or composited.
 
-import { startLevel, update, walkTo, toggleChalk, useLantern, SCREEN_PLAY } from './world.js';
+import { startLevel, update, walkTo, toggleChalk, useLantern, useWarp, SCREEN_PLAY } from './world.js';
 import { findPath } from './maze.js';
 
 const STEP = 1 / 30;
@@ -47,6 +47,31 @@ function gatherEmbers(state, count, maxSeconds = 240) {
   }
 }
 
+function nearestShard(state) {
+  const from = { x: state.player.cellX, y: state.player.cellY };
+  let best = null;
+  let bestLength = Infinity;
+  for (const shard of state.maze.shards) {
+    if (shard.taken) continue;
+    const length = findPath(state.maze, from, shard).length;
+    if (length < bestLength) {
+      bestLength = length;
+      best = shard;
+    }
+  }
+  return best;
+}
+
+function collectShards(state, count) {
+  let guard = 0;
+  while (state.shardsTaken < count && state.screen === SCREEN_PLAY && guard < 8) {
+    const shard = nearestShard(state);
+    if (!shard) break;
+    drive(state, shard, 120);
+    guard += 1;
+  }
+}
+
 function settle(state, seconds) {
   for (let t = 0; t < seconds; t += STEP) update(state, { dx: 0, dy: 0, sprint: false }, STEP);
 }
@@ -62,29 +87,58 @@ export function buildShot(state, name) {
       toggleChalk(state, { x: idx % state.maze.cols, y: Math.floor(idx / state.maze.cols) });
     }
     const next = nearestEmber(state);
-    if (next) drive(state, next, 8, (s) => s.steps > 34);
+    if (next) {
+      drive(state, next, 8, (s) => s.steps > 25);
+      state.hoverCell = { x: next.x, y: next.y };
+      state.previewPath = findPath(
+        state.maze, { x: state.player.cellX, y: state.player.cellY }, next,
+      );
+    }
     useLantern(state);
-    settle(state, 0.4);
+    settle(state, 1.1);
   } else if (name === 'gate') {
     startLevel(state, 4);
+    collectShards(state, 2);
     gatherEmbers(state, state.level.embers);
     drive(state, state.maze.gate, 120, (s) =>
       findPath(s.maze, { x: s.player.cellX, y: s.player.cellY }, s.maze.gate).length <= 7);
+    state.previewPath = findPath(
+      state.maze, { x: state.player.cellX, y: state.player.cellY }, state.maze.gate,
+    );
     useLantern(state);
-    settle(state, 0.4);
+    settle(state, 1.1);
   } else if (name === 'win') {
     startLevel(state, 1);
+    collectShards(state, 3);
     gatherEmbers(state, state.level.embers);
     drive(state, state.maze.gate, 180);
     settle(state, 0.6);
   } else {
-    // cover: mid-chart in the Verdigris Deep, three embers in, hint lit.
+    // cover: mid-chart in the Verdigris Deep — embers and shards gathered,
+    // the far warp brazier used for real, route preview and lantern lit.
     startLevel(state, 2);
     gatherEmbers(state, 3);
+    collectShards(state, 2);
+    const farBrazier = state.maze.portals[1];
+    if (farBrazier) {
+      drive(state, farBrazier, 160);
+      useWarp(state);
+      settle(state, 1.8); // warp flash and prompt floaters fade; stamina refills
+    }
+    const marks = [state.trail[5], state.trail[14]].filter((idx) => idx !== undefined);
+    for (const idx of marks) {
+      toggleChalk(state, { x: idx % state.maze.cols, y: Math.floor(idx / state.maze.cols) });
+    }
     const next = nearestEmber(state);
-    if (next) drive(state, next, 10, (s) => s.embersTaken >= 3 && s.steps > 95);
+    if (next) {
+      drive(state, next, 14, (s) => s.steps > 128);
+      state.hoverCell = { x: next.x, y: next.y };
+      state.previewPath = findPath(
+        state.maze, { x: state.player.cellX, y: state.player.cellY }, next,
+      );
+    }
     useLantern(state);
-    settle(state, 0.4);
+    settle(state, 1.1);
   }
   state.events.length = 0;
   return state;

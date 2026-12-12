@@ -77,6 +77,8 @@ export function carveMaze(level, seed) {
   }
   maze.gate = { x: gate.x, y: gate.y };
   maze.embers = placeEmbers(maze, level.embers, distances, random);
+  maze.portals = placePortals(maze, distances, random);
+  maze.shards = placeShards(maze, level.shards || 0, distances, random);
   maze.wispHomes = placeWispHomes(maze, level.wisps, distances, random);
   return maze;
 }
@@ -109,6 +111,72 @@ function placeEmbers(maze, count, distances, random) {
     }
   }
   return picked;
+}
+
+function occupiedCells(maze) {
+  const taken = new Set();
+  const add = (cell) => taken.add(cellIndex(maze, cell.x, cell.y));
+  add(maze.start);
+  add(maze.gate);
+  for (const ember of maze.embers) add(ember);
+  for (const portal of maze.portals || []) add(portal);
+  for (const shard of maze.shards || []) add(shard);
+  return taken;
+}
+
+/** A pair of warp braziers: one in the maze's nearer half, one deep in the
+ * far half, far apart to walk between — so warping folds a long backtrack
+ * into a step, but only once you have charted your way to both ends. */
+function placePortals(maze, distances, random) {
+  const taken = occupiedCells(maze);
+  const gateDistance = distances[cellIndex(maze, maze.gate.x, maze.gate.y)];
+  const free = maze.cells.filter((cell) => !taken.has(cellIndex(maze, cell.x, cell.y)));
+  const nearPool = free.filter((cell) => {
+    const d = distances[cellIndex(maze, cell.x, cell.y)];
+    return d >= 4 && d <= gateDistance * 0.45;
+  });
+  const farPool = free.filter((cell) => distances[cellIndex(maze, cell.x, cell.y)] >= gateDistance * 0.62);
+  if (nearPool.length === 0 || farPool.length === 0) return [];
+  const near = nearPool[Math.floor(random() * nearPool.length)];
+  // The far brazier is the far-pool cell whose walk back to the near one is
+  // longest: the warp must save real steps or it is decoration.
+  const fromNear = distancesFrom(maze, near);
+  let far = farPool[0];
+  for (const cell of farPool) {
+    if (fromNear[cellIndex(maze, cell.x, cell.y)] > fromNear[cellIndex(maze, far.x, far.y)]) far = cell;
+  }
+  return [
+    { x: near.x, y: near.y, pair: 1 },
+    { x: far.x, y: far.y, pair: 0 },
+  ];
+}
+
+/** Cinder shards: optional score crystals tucked into dead ends and far
+ * corners the embers did not claim, so a wrong turn can still pay. */
+function placeShards(maze, count, distances, random) {
+  const taken = occupiedCells(maze);
+  const candidates = maze.cells.filter((cell) => !taken.has(cellIndex(maze, cell.x, cell.y)));
+  shuffleWith(random, candidates);
+  candidates.sort((a, b) => {
+    const deadA = DIRS.filter((d) => !a.walls[d.wall]).length === 1 ? 1 : 0;
+    const deadB = DIRS.filter((d) => !b.walls[d.wall]).length === 1 ? 1 : 0;
+    if (deadA !== deadB) return deadB - deadA;
+    return distances[cellIndex(maze, b.x, b.y)] - distances[cellIndex(maze, a.x, a.y)];
+  });
+  const picked = [];
+  for (const cell of candidates) {
+    if (picked.length >= count) break;
+    if (picked.every((p) => Math.abs(p.x - cell.x) + Math.abs(p.y - cell.y) >= 3)) {
+      picked.push({ x: cell.x, y: cell.y, taken: false });
+    }
+  }
+  return picked;
+}
+
+/** True when a cell is a dead end: one way in, the same way out. */
+export function isDeadEnd(maze, x, y) {
+  const cell = maze.cells[cellIndex(maze, x, y)];
+  return DIRS.filter((d) => !cell.walls[d.wall]).length === 1;
 }
 
 function placeWispHomes(maze, count, distances, random) {

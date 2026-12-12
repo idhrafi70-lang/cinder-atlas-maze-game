@@ -9,17 +9,17 @@ export const SIDEBAR = { x: 898, y: 24, width: 348, height: 672 };
 // more ember to gather and ash wisps drifting the corridors from depth two on.
 // `par` is the seconds a clean first chart should take; stars grade against it.
 export const LEVELS = [
-  { name: 'Ember Steps', cols: 15, rows: 10, embers: 3, wisps: 0, braid: 0.16, par: 55,
+  { name: 'Ember Steps', cols: 15, rows: 10, embers: 3, shards: 4, wisps: 0, braid: 0.16, par: 55,
     palette: { floorA: '#22303a', floorB: '#1d2a33', wallTop: '#4d6a72', wallSide: '#2c4249', ink: '#e8b34b', glow: '#ffb84d' } },
-  { name: 'Soot Galleries', cols: 17, rows: 11, embers: 4, wisps: 1, braid: 0.13, par: 80,
+  { name: 'Soot Galleries', cols: 17, rows: 11, embers: 4, shards: 5, wisps: 1, braid: 0.13, par: 80,
     palette: { floorA: '#2a2b3d', floorB: '#232434', wallTop: '#5d5f86', wallSide: '#383a56', ink: '#f0c05a', glow: '#ffc46b' } },
-  { name: 'The Verdigris Deep', cols: 19, rows: 12, embers: 4, wisps: 2, braid: 0.11, par: 105,
+  { name: 'The Verdigris Deep', cols: 19, rows: 12, embers: 4, shards: 5, wisps: 2, braid: 0.11, par: 105,
     palette: { floorA: '#17302c', floorB: '#132824', wallTop: '#3f7d6b', wallSide: '#254c40', ink: '#ffd166', glow: '#ffcf5c' } },
-  { name: 'Cinder Vaults', cols: 21, rows: 13, embers: 5, wisps: 2, braid: 0.10, par: 135,
+  { name: 'Cinder Vaults', cols: 21, rows: 13, embers: 5, shards: 6, wisps: 2, braid: 0.10, par: 135,
     palette: { floorA: '#33231f', floorB: '#2b1d1a', wallTop: '#8a5a44', wallSide: '#57382b', ink: '#ffcf6e', glow: '#ffab4a' } },
-  { name: 'Ashen Observatory', cols: 23, rows: 14, embers: 5, wisps: 3, braid: 0.09, par: 165,
+  { name: 'Ashen Observatory', cols: 23, rows: 14, embers: 5, shards: 7, wisps: 3, braid: 0.09, par: 165,
     palette: { floorA: '#1d2440', floorB: '#181e36', wallTop: '#55639c', wallSide: '#333d66', ink: '#ffd97a', glow: '#ffc95e' } },
-  { name: 'Heart of the Atlas', cols: 25, rows: 15, embers: 6, wisps: 4, braid: 0.08, par: 200,
+  { name: 'Heart of the Atlas', cols: 25, rows: 15, embers: 6, shards: 8, wisps: 4, braid: 0.08, par: 200,
     palette: { floorA: '#2e1a33', floorB: '#26162b', wallTop: '#7a4d8f', wallSide: '#4c2f5c', ink: '#ffe08a', glow: '#ffb84d' } },
 ];
 
@@ -27,3 +27,16 @@ export const PLAYER = { speed: 4.6, sprintSpeed: 7.0, radius: 0.30 }; // cells p
 export const WISP = { speed: 1.38, touchPenaltySeconds: 5 };
 export const LANTERN = { startCharges: 3, hintSeconds: 4.5, hintCells: 14 };
 export const MAX_CHALK = 24;
+
+// Optional cinder shards reward a detour with score; a pair of warp braziers
+// in every depth lets a charted route fold back on itself (press E standing
+// on one). Neither is required to open the gate — both change the route you
+// choose, which is where the depth lives.
+export const SCORE = {
+  ember: 300,
+  shard: 150,
+  chartedPoint: 600, // scaled by the share of the atlas inked
+  parSecondBonus: 10, // per second under par at the gate
+  untouchedBonus: 250, // no ash wisp ever touched you
+};
+export const WARP = { cooldownSeconds: 2.5 };

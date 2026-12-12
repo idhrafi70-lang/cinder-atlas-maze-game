@@ -2,8 +2,9 @@
 // the step count. Pure simulation — input arrives as intents, drawing and
 // sound read the state and the events it emits.
 
-import { LEVELS, PLAYER, WISP, LANTERN, MAX_CHALK } from './config.js';
-import { carveMaze, cellIndex, findPath, distancesFrom, pointInWall } from './maze.js';
+import { LEVELS, PLAYER, WISP, LANTERN, MAX_CHALK, WARP } from './config.js';
+import { carveMaze, cellIndex, findPath, distancesFrom, pointInWall, isDeadEnd } from './maze.js';
+import { scoreBreakdown, gradeFor } from './score.js';
 import { makeRandom } from './random.js';
 
 export const SCREEN_TITLE = 'title';
@@ -19,6 +20,8 @@ export function newGame(seedBase = 20261212) {
     unlocked: 1,
     best: {}, // levelIndex -> {seconds, steps, stars}
     soundOn: true,
+    paused: false,
+    helpOpen: false,
     events: [],
     message: '',
     messageUntil: 0,
@@ -55,11 +58,25 @@ export function startLevel(state, levelIndex) {
   state.steps = 0;
   state.started = false;
   state.embersTaken = 0;
+  state.shardsTaken = 0;
+  state.wispHits = 0;
+  state.lanternUses = 0;
+  state.warpsUsed = 0;
   state.gateOpen = false;
   state.lanternCharges = LANTERN.startCharges;
   state.hintPath = [];
   state.hintUntil = 0;
   state.walkPath = [];
+  state.previewPath = [];
+  state.portalCooldownUntil = 0;
+  state.portalFlashUntil = 0;
+  state.shakeUntil = 0;
+  state.wispWarnedAt = -10;
+  state.deadEndsSeen = new Set();
+  state.paused = false;
+  state.helpOpen = false;
+  state.grade = '';
+  state.finalScore = 0;
   state.wisps = maze.wispHomes.map((home) => ({
     x: home.x + 0.5, y: home.y + 0.5, cellX: home.x, cellY: home.y, path: [], phase: random() * 6.28,
   }));
@@ -72,7 +89,11 @@ export function startLevel(state, levelIndex) {
   revealAround(state, maze.start.x, maze.start.y, 1);
   markStepped(state, maze.start.x, maze.start.y);
   state.screen = SCREEN_PLAY;
-  say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers.`);
+  if (levelIndex === 0) {
+    say(state, 'Move with WASD or click a corridor. Gather 3 embers, then run for the Dawn Gate.', 5);
+  } else {
+    say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers.`, 4);
+  }
   return state;
 }
 
@@ -151,11 +172,55 @@ export function useLantern(state) {
     }
   }
   state.lanternCharges -= 1;
+  state.lanternUses += 1;
   state.hintPath = findPath(state.maze, from, target).slice(0, LANTERN.hintCells);
   state.hintUntil = state.time + LANTERN.hintSeconds;
   revealAround(state, from.x, from.y, 2);
   state.events.push('hint');
   say(state, state.gateOpen ? 'The lantern sparks toward the Dawn Gate.' : 'The lantern sparks toward the nearest ember.');
+}
+
+/** The warp brazier under the player's feet, if any. */
+export function portalAt(state, cx, cy) {
+  return state.maze.portals.find((portal) => portal.x === cx && portal.y === cy) || null;
+}
+
+/** Warp between the paired braziers (E, or the Warp button). Deliberate,
+ * never automatic: walking over a brazier only prompts, so a click-to-walk
+ * route is never hijacked. The cooldown stops bounce-warping. */
+export function useWarp(state) {
+  if (state.screen !== SCREEN_PLAY || state.paused) return false;
+  const here = portalAt(state, state.player.cellX, state.player.cellY);
+  if (!here) {
+    say(state, 'Stand on a violet warp brazier, then press E to fold the maze.');
+    state.events.push('denied');
+    return false;
+  }
+  if (state.time < state.portalCooldownUntil) {
+    say(state, 'The brazier is still cooling — a breath, then warp again.');
+    state.events.push('denied');
+    return false;
+  }
+  const other = state.maze.portals[here.pair];
+  burst(state, here.x + 0.5, here.y + 0.5, '#b78cff', 26, 2.2);
+  state.player.x = other.x + 0.5;
+  state.player.y = other.y + 0.5;
+  state.player.cellX = other.x;
+  state.player.cellY = other.y;
+  state.player.invulnerableUntil = Math.max(state.player.invulnerableUntil, state.time + 1.2);
+  state.portalCooldownUntil = state.time + WARP.cooldownSeconds;
+  state.portalFlashUntil = state.time + 0.7;
+  state.warpsUsed += 1;
+  state.walkPath = [];
+  state.previewPath = [];
+  state.steps += 1;
+  markStepped(state, other.x, other.y);
+  burst(state, other.x + 0.5, other.y + 0.5, '#b78cff', 26, 2.2);
+  floater(state, other.x + 0.5, other.y + 0.1, 'WARP!', '#cdb2ff');
+  say(state, 'The brazier folds the maze — you step out at its twin.');
+  state.events.push('portal');
+  onEnterCell(state, other.x, other.y);
+  return true;
 }
 
 function burst(state, x, y, colour, count = 16, speed = 1.6) {
@@ -250,6 +315,37 @@ function movePlayer(state, intent, dt) {
 }
 
 function onEnterCell(state, cx, cy) {
+  for (const shard of state.maze.shards) {
+    if (!shard.taken && shard.x === cx && shard.y === cy) {
+      shard.taken = true;
+      state.shardsTaken += 1;
+      burst(state, cx + 0.5, cy + 0.5, '#7fe7dc', 18, 1.9);
+      floater(state, cx + 0.5, cy + 0.15, `Shard +150 (${state.shardsTaken}/${state.level.shards})`, '#7fe7dc');
+      state.events.push('shard');
+      if (state.shardsTaken >= state.level.shards) {
+        say(state, 'Every cinder shard found — a perfect detour!', 4);
+      }
+    }
+  }
+  const brazier = portalAt(state, cx, cy);
+  if (brazier && state.time >= state.portalCooldownUntil) {
+    floater(state, cx + 0.5, cy + 0.05, 'Press E — WARP', '#cdb2ff');
+    say(state, 'A warp brazier. Press E to step out at its violet twin.');
+    state.events.push('brazier');
+  }
+  // A dead end you can feel: first arrival thuds and names itself, unless
+  // something worth finding already claimed the cell.
+  const idx = cellIndex(state.maze, cx, cy);
+  const claimed = brazier
+    || state.maze.embers.some((e) => e.x === cx && e.y === cy)
+    || state.maze.shards.some((s) => s.x === cx && s.y === cy)
+    || (cx === state.maze.gate.x && cy === state.maze.gate.y)
+    || (cx === state.maze.start.x && cy === state.maze.start.y);
+  if (!claimed && isDeadEnd(state.maze, cx, cy) && !state.deadEndsSeen.has(idx)) {
+    state.deadEndsSeen.add(idx);
+    floater(state, cx + 0.5, cy + 0.15, 'Dead end — chalk it?', '#9fb4c7');
+    state.events.push('dead-end');
+  }
   for (const ember of state.maze.embers) {
     if (!ember.taken && ember.x === cx && ember.y === cy) {
       ember.taken = true;
@@ -288,9 +384,18 @@ function winLevel(state) {
   const par = state.level.par;
   state.stars = state.seconds <= par ? 3 : state.seconds <= par * 1.6 ? 2 : 1;
   state.unlocked = Math.max(state.unlocked, Math.min(LEVELS.length, state.levelIndex + 2));
+  const share = chartedShare(state);
+  state.finalScore = scoreBreakdown(state, share).total;
+  state.grade = gradeFor(state, share);
   const previous = state.best[state.levelIndex];
   if (!previous || state.seconds < previous.seconds) {
-    state.best[state.levelIndex] = { seconds: state.seconds, steps: state.steps, stars: state.stars };
+    state.best[state.levelIndex] = {
+      seconds: state.seconds, steps: state.steps, stars: state.stars,
+      score: Math.max(state.finalScore, previous?.score || 0), grade: state.grade,
+    };
+  } else if (state.finalScore > (previous.score || 0)) {
+    previous.score = state.finalScore;
+    previous.grade = state.grade;
   }
   burst(state, state.player.x, state.player.y, '#ffe08a', 46, 3.0);
   burst(state, state.maze.gate.x + 0.5, state.maze.gate.y + 0.5, '#ffb84d', 30, 2.2);
@@ -327,9 +432,25 @@ function moveWisps(state, dt) {
         wisp.cellY = Math.floor(wisp.y);
       }
     }
-    const touching = Math.hypot(wisp.x - player.x, wisp.y - player.y) < 0.48;
+    // A cold draught warns before the touch: the wisp you can feel coming.
+    const gap = Math.hypot(wisp.x - player.x, wisp.y - player.y);
+    if (gap < 2.3 && gap >= 0.48 && state.started && state.time - state.wispWarnedAt > 3.5) {
+      state.wispWarnedAt = state.time;
+      floater(state, player.x, player.y - 0.55, 'Ash wisp near!', '#8fd0ff');
+      state.events.push('wisp-near');
+    }
+    if (state.random() < dt * 6) {
+      state.particles.push({
+        x: wisp.x, y: wisp.y + 0.25,
+        vx: (state.random() - 0.5) * 0.3, vy: 0.35,
+        life: 0.7, age: 0, colour: '#8fd0ff', size: 0.045,
+      });
+    }
+    const touching = gap < 0.48;
     if (touching && state.started && state.time > player.invulnerableUntil && state.screen === SCREEN_PLAY) {
       state.seconds += WISP.touchPenaltySeconds;
+      state.wispHits += 1;
+      state.shakeUntil = state.time + 0.45;
       // Scattered back along your own ink trail — a real cost, never a reset.
       const backIndex = state.trail[Math.max(0, state.trail.length - 9)];
       const backCell = { x: backIndex % state.maze.cols, y: Math.floor(backIndex / state.maze.cols) };
@@ -351,6 +472,7 @@ function moveWisps(state, dt) {
 
 /** Advance the run. Intent: {dx, dy, sprint} held this frame. */
 export function update(state, intent, dt) {
+  if (state.paused || state.helpOpen) return; // the clock and wisps hold still
   state.time += dt;
   for (const particle of state.particles) {
     particle.age += dt;
