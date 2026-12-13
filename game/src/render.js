@@ -52,9 +52,11 @@ export function buttonsFor(state) {
     });
   } else if (state.screen === SCREEN_WIN || state.screen === SCREEN_CAMPAIGN) {
     const last = state.levelIndex >= LEVELS.length - 1;
-    buttons.push({ id: last ? 'menu' : 'next', x: 300, y: 512, width: 240, height: 54, label: last ? 'Back to the atlas' : 'Draft a relic →' });
-    buttons.push({ id: 'restart', x: 556, y: 512, width: 170, height: 54, label: 'Replay' });
-    if (!last) buttons.push({ id: 'menu', x: 300, y: 578, width: 240, height: 44, label: 'Atlas menu' });
+    // One centred row (277..703, panel centre 490); the menu button below
+    // spans exactly the same edges, so the panel reads as one block.
+    buttons.push({ id: last ? 'menu' : 'next', x: 277, y: 512, width: 240, height: 54, label: last ? 'Back to the atlas' : 'Draft a relic →' });
+    buttons.push({ id: 'restart', x: 533, y: 512, width: 170, height: 54, label: 'Replay' });
+    if (!last) buttons.push({ id: 'menu', x: 277, y: 578, width: 426, height: 44, label: 'Atlas menu' });
   } else {
     buttons.push({ id: 'lantern', x: SIDEBAR.x + 19, y: 618, width: 98, height: 44, label: '✦ Lantern' });
     buttons.push({ id: 'warp', x: SIDEBAR.x + 125, y: 618, width: 98, height: 44, label: '◎ Warp E' });
@@ -295,6 +297,7 @@ function drawMaze(ctx, state) {
   drawPlayer(ctx, state, geo);
   if (state.screen === 'play') drawObjectiveArrow(ctx, state, geo);
   for (const wisp of state.wisps) drawWisp(ctx, state, geo, wisp);
+  drawEntityLabels(ctx, state, geo);
 
   // Particles and floating notes.
   for (const particle of state.particles) {
@@ -308,7 +311,10 @@ function drawMaze(ctx, state) {
   ctx.textAlign = 'center';
   for (const item of state.floaters) {
     const rise = item.age * cell * 0.7;
-    ctx.globalAlpha = 1 - item.age / item.life;
+    // Hold full strength long enough to read, then fade at the very end —
+    // a warning that spends its life half-transparent helps nobody.
+    const spent = item.age / item.life;
+    ctx.globalAlpha = spent < 0.65 ? 1 : Math.max(0, 1 - (spent - 0.65) / 0.35);
     ctx.font = `800 ${Math.min(21, Math.max(14, cell * 0.46))}px ${SANS}`;
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
     ctx.lineWidth = 4;
@@ -387,24 +393,8 @@ function drawAshGates(ctx, state, geo) {
       ctx.lineTo(mx + x2 * cell, my + y2 * cell);
     }
     ctx.stroke();
-    // Name pill with the countdown, readable at thumbnail size.
-    const secs = Math.ceil(info.secondsToToggle);
-    const label = info.open
-      ? (info.telegraph ? `ASH GATE · SHUTS ${secs}` : 'ASH GATE OPEN')
-      : (info.telegraph ? `ASH GATE · OPENS ${secs}` : 'ASH GATE SHUT');
-    ctx.font = `900 ${Math.max(11, cell * 0.27)}px ${SANS}`;
-    const labelWidth = ctx.measureText(label).width + 14;
-    const labelX = Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - labelWidth - 4, mx - labelWidth / 2));
-    const labelY = Math.max(BOARD.y + 4, Math.min(BOARD.y + BOARD.height - 24, my - h / 2 - 26));
-    roundRect(ctx, labelX, labelY, labelWidth, 20, 10);
-    ctx.fillStyle = info.open ? 'rgba(24,44,30,0.92)' : 'rgba(52,34,24,0.94)';
-    ctx.fill();
-    ctx.strokeStyle = info.open ? 'rgba(168,230,176,0.85)' : 'rgba(255,150,80,0.9)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = info.open ? '#c9f2d2' : '#ffd9c4';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, labelX + labelWidth / 2, labelY + 14);
+    // The name pill is placed by drawEntityLabels, which keeps every
+    // label on the board from ever sitting on another.
     ctx.restore();
   }
 }
@@ -526,16 +516,6 @@ function drawPortal(ctx, state, geo, portal) {
     roundRect(ctx, x - cell * 0.46, y - cell * 0.46, cell * 0.92, cell * 0.92, 8);
     ctx.stroke();
   }
-  ctx.font = `800 ${Math.max(9, cell * 0.26)}px ${SANS}`;
-  const label = 'WARP';
-  const labelWidth = ctx.measureText(label).width + 12;
-  const labelY = Math.min(BOARD.y + BOARD.height - 20, y + cell * 0.44);
-  roundRect(ctx, x - labelWidth / 2, labelY, labelWidth, 17, 8);
-  ctx.fillStyle = 'rgba(38,26,64,0.92)';
-  ctx.fill();
-  ctx.fillStyle = '#cdb2ff';
-  ctx.textAlign = 'center';
-  ctx.fillText(label, x, labelY + 13);
   ctx.restore();
 }
 
@@ -642,21 +622,18 @@ function drawGate(ctx, state, geo) {
       ctx.stroke();
     }
   }
+  if (state.gateOpen) {
+    ctx.strokeStyle = `rgba(255,224,138,${0.7 + 0.3 * Math.sin(state.time * 4.5)})`;
+    ctx.lineWidth = Math.max(2.5, cell * 0.07);
+    ctx.beginPath();
+    ctx.arc(x, y, cell * (0.62 + 0.05 * Math.sin(state.time * 4.5)), 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.fillStyle = state.gateOpen ? '#3a2405' : '#eaf2fa';
   ctx.font = `900 ${Math.max(11, cell * 0.36)}px ${SANS}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(state.gateOpen ? 'EXIT' : '🔒', x, y + cell * 0.08);
-  ctx.font = `800 ${Math.max(10, cell * 0.3)}px ${SANS}`;
-  const label = 'DAWN GATE';
-  const labelWidth = ctx.measureText(label).width + 14;
-  const labelX = Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - labelWidth - 4, x - labelWidth / 2));
-  const labelY = Math.min(BOARD.y + BOARD.height - 22, y + cell * 0.56);
-  roundRect(ctx, labelX, labelY, labelWidth, 19, 9);
-  ctx.fillStyle = state.gateOpen ? 'rgba(255,214,110,0.92)' : 'rgba(16,24,36,0.88)';
-  ctx.fill();
-  ctx.fillStyle = state.gateOpen ? '#3a2405' : '#cfe0ee';
-  ctx.fillText(label, labelX + labelWidth / 2, labelY + 16);
   // Ember pips over the arch: what the seal still owes, readable at a glance.
   const pipGap = cell * 0.24;
   const pipStartX = x - ((state.level.embers - 1) * pipGap) / 2;
@@ -682,7 +659,6 @@ function drawWisp(ctx, state, geo, wisp) {
   const x = geo.ox + wisp.x * cell;
   const y = geo.oy + wisp.y * cell + Math.sin(state.time * 3.4 + wisp.phase) * cell * 0.07;
   const size = cell * 0.37;
-  const nearest = state.wisps.every((other) => other.cellsAway >= wisp.cellsAway);
   ctx.save();
 
   // Telegraph: the route it is about to take, dashed in red through the maze.
@@ -782,24 +758,202 @@ function drawWisp(ctx, state, geo, wisp) {
   ctx.lineWidth = Math.max(1.8, size * 0.1);
   ctx.stroke();
 
-  // Name plate on the nearest hunter, so nobody mistakes what is chasing.
-  if (nearest && state.screen === 'play') {
-    const label = wisp.smouldering ? 'CINDER WISP · SMOULDERING' : 'CINDER WISP';
-    ctx.font = `900 ${Math.max(13, cell * 0.34)}px ${SANS}`;
-    const labelWidth = ctx.measureText(label).width + 14;
-    const labelX = Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - labelWidth - 4, x - labelWidth / 2));
-    const labelY = Math.max(BOARD.y + 4, y - size * 1.35 - 27);
-    roundRect(ctx, labelX, labelY, labelWidth, 22, 11);
-    ctx.fillStyle = 'rgba(74,14,6,0.92)';
+  ctx.restore();
+}
+
+/** Entity name pills, laid out as one system so no two ever collide.
+ * Every label on the board — the nearest Cinder Wisp, the Dawn Gate, each
+ * ash gate, each warp brazier — is collected with a priority and a preferred
+ * spot beside its sprite, then placed highest priority first. A label whose
+ * preferred spot is taken (by a label already placed, a sprite, a floating
+ * note, or a HUD pill) moves to the nearest free spot instead, with a thin
+ * leader line back to its sprite when it had to travel; a warp label with
+ * nowhere free nearby yields rather than stack. Labels belong to play only:
+ * the title, victory and draft panels sit on a clean board. */
+const LABEL_OFFSETS = (() => {
+  const offsets = [];
+  for (let dy = -190; dy <= 190; dy += 7) {
+    for (let dx = -240; dx <= 240; dx += 8) offsets.push([dx, dy]);
+  }
+  return offsets.sort((a, b) => (a[0] ** 2 + a[1] ** 2) - (b[0] ** 2 + b[1] ** 2));
+})();
+
+function rectsOverlap(a, b, pad = 0) {
+  return a.x < b.x + b.width + pad && a.x + a.width + pad > b.x
+    && a.y < b.y + b.height + pad && a.y + a.height + pad > b.y;
+}
+
+function floaterRect(ctx, state, geo, item) {
+  const size = Math.min(21, Math.max(14, geo.cell * 0.46));
+  ctx.font = `800 ${size}px ${SANS}`;
+  const width = ctx.measureText(item.text).width + 8;
+  const fx = Math.max(BOARD.x + 90, Math.min(BOARD.x + BOARD.width - 90, geo.ox + item.x * geo.cell));
+  const baseline = geo.oy + item.y * geo.cell - item.age * geo.cell * 0.7;
+  return { x: fx - width / 2, y: baseline - size, width, height: size + 6 };
+}
+
+/** The fixed furniture a label must never slide under: streak pill, wisp
+ * warning banner, message bar, depth banner and the floating notes. */
+function labelObstacles(ctx, state, geo) {
+  const rects = state.floaters.map((item) => floaterRect(ctx, state, geo, item));
+  const streak = state.streak;
+  const streakLive = streak && streak.count > 0 && state.time <= streak.until;
+  if (streakLive) rects.push({ x: BOARD.x + 14, y: BOARD.y + 14, width: 252, height: 52 });
+  if (state.wispThreat > 0.02 && state.nearestWispCells <= 5) {
+    ctx.font = `900 19px ${SANS}`;
+    const text = `⚠ CINDER WISP NEAR — ${state.nearestWispCells} CELLS · ♥ ${state.hearts}/${state.maxHearts}`;
+    const width = ctx.measureText(text).width + 40;
+    const centre = BOARD.x + BOARD.width / 2 + (streakLive ? 118 : 0);
+    rects.push({ x: centre - width / 2, y: BOARD.y + 12, width, height: 38 });
+  }
+  if (state.time <= state.messageUntil && state.message) {
+    ctx.font = `700 19px ${SANS}`;
+    const width = Math.min(BOARD.width - 30, ctx.measureText(state.message).width + 44);
+    rects.push({ x: BOARD.x + (BOARD.width - width) / 2, y: BOARD.y + BOARD.height - 52, width, height: 40 });
+  }
+  if (state.time <= 2.4) rects.push({ x: 290, y: 116, width: 420, height: 86 });
+  return rects;
+}
+
+export function layoutEntityLabels(ctx, state, geo) {
+  if (state.screen !== 'play') return [];
+  const { cell } = geo;
+  const labels = [];
+  const sprites = [];
+  const sprite = (x, y, w, h) => sprites.push({ x: x - w / 2, y: y - h / 2, width: w, height: h });
+  const add = (label) => {
+    ctx.font = label.font;
+    label.width = ctx.measureText(label.text).width + label.pad;
+    label.prefX = label.anchorX - label.width / 2;
+    labels.push(label);
+  };
+
+  sprite(geo.ox + state.player.x * cell, geo.oy + state.player.y * cell, cell * 0.82, cell * 1.02);
+  for (const wisp of state.wisps) {
+    sprite(geo.ox + wisp.x * cell, geo.oy + wisp.y * cell, cell * 0.82, cell * 1.08);
+  }
+
+  // 1 — the nearest hunter, the one name that must always be readable.
+  const hunter = [...state.wisps].sort((a, b) => a.cellsAway - b.cellsAway)[0];
+  if (hunter) {
+    const x = geo.ox + hunter.x * cell;
+    const y = geo.oy + hunter.y * cell + Math.sin(state.time * 3.4 + hunter.phase) * cell * 0.07;
+    add({
+      text: hunter.smouldering ? 'CINDER WISP · SMOULDERING' : 'CINDER WISP',
+      font: `900 ${Math.max(13, cell * 0.34)}px ${SANS}`, pad: 14, height: 22, textDy: 15,
+      fill: 'rgba(74,14,6,0.94)', stroke: 'rgba(255,138,92,0.95)', ink: '#ffd9c4',
+      anchorX: x, anchorY: y, prefY: y - cell * 0.37 * 1.35 - 27, priority: 1,
+    });
+  }
+
+  // 2 — the Dawn Gate, the way out.
+  const gateX = geo.ox + (state.maze.gate.x + 0.5) * cell;
+  const gateY = geo.oy + (state.maze.gate.y + 0.5) * cell;
+  sprite(gateX, gateY, cell * 0.82, cell * 0.98);
+  add({
+    text: 'DAWN GATE',
+    font: `800 ${Math.max(10, cell * 0.3)}px ${SANS}`, pad: 14, height: 19, textDy: 14,
+    fill: state.gateOpen ? 'rgba(255,214,110,0.95)' : 'rgba(16,24,36,0.92)',
+    stroke: state.gateOpen ? 'rgba(255,240,190,0.95)' : 'rgba(159,180,199,0.8)',
+    ink: state.gateOpen ? '#3a2405' : '#cfe0ee',
+    anchorX: gateX, anchorY: gateY, prefY: gateY + cell * 0.56, priority: 2,
+  });
+
+  // 3 — ash gates, the ones about to flip first; neighbours are separated
+  // by the placement pass, never stacked into one unreadable pill.
+  const ash = (state.maze.ashGates || []).map((gate, i) => ({ gate, i, info: ashGateState(gate, state.time) }))
+    .sort((a, b) => (b.info.telegraph - a.info.telegraph) || (a.i - b.i));
+  for (const { gate, info } of ash) {
+    const mx = geo.ox + ((gate.ax + gate.bx) / 2 + 0.5) * cell;
+    const my = geo.oy + ((gate.ay + gate.by) / 2 + 0.5) * cell;
+    const vertical = gate.bx !== gate.ax;
+    const h = vertical ? cell * 0.94 : cell * 0.36;
+    sprite(mx, my, vertical ? cell * 0.4 : cell * 0.98, h);
+    const secs = Math.ceil(info.secondsToToggle);
+    add({
+      text: info.open
+        ? (info.telegraph ? `ASH GATE · SHUTS ${secs}` : 'ASH GATE OPEN')
+        : (info.telegraph ? `ASH GATE · OPENS ${secs}` : 'ASH GATE SHUT'),
+      font: `900 ${Math.max(11, cell * 0.27)}px ${SANS}`, pad: 14, height: 20, textDy: 14.5,
+      fill: info.open ? 'rgba(24,44,30,0.94)' : 'rgba(52,34,24,0.95)',
+      stroke: info.open ? 'rgba(168,230,176,0.9)' : 'rgba(255,150,80,0.92)',
+      ink: info.open ? '#c9f2d2' : '#ffd9c4',
+      anchorX: mx, anchorY: my, prefY: my - h / 2 - 26, priority: 3,
+    });
+  }
+
+  // 4 — warp braziers: useful, but they yield to everything above.
+  for (const portal of state.maze.portals) {
+    const x = geo.ox + (portal.x + 0.5) * cell;
+    const y = geo.oy + (portal.y + 0.5) * cell;
+    sprite(x, y, cell * 0.76, cell * 0.84);
+    add({
+      text: 'WARP',
+      font: `800 ${Math.max(9, cell * 0.26)}px ${SANS}`, pad: 12, height: 17, textDy: 13,
+      fill: 'rgba(38,26,64,0.94)', stroke: 'rgba(183,140,255,0.75)', ink: '#cdb2ff',
+      anchorX: x, anchorY: y, prefY: y + cell * 0.47, priority: 4, hideable: true,
+    });
+  }
+
+  const obstacles = [...labelObstacles(ctx, state, geo), ...sprites];
+  const placed = [];
+  const clampX = (label, x) => Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - label.width - 4, x));
+  const clampY = (label, y) => Math.max(BOARD.y + 4, Math.min(BOARD.y + BOARD.height - label.height - 4, y));
+  const free = (rect) => !placed.some((other) => rectsOverlap(rect, other, 3))
+    && !obstacles.some((other) => rectsOverlap(rect, other, 2));
+
+  for (const label of labels.sort((a, b) => a.priority - b.priority)) {
+    const home = { x: clampX(label, label.prefX), y: clampY(label, label.prefY), width: label.width, height: label.height };
+    let spot = free(home) ? home : null;
+    if (!spot) {
+      // Nearest free spot to home: grid offsets pre-sorted by distance,
+      // so the first free one wins and a crowded frame stays cheap.
+      // Staying close to the sprite matters more than staying centred.
+      for (const [dx, dy] of LABEL_OFFSETS) {
+        const rect = { x: clampX(label, home.x + dx), y: clampY(label, home.y + dy), width: label.width, height: label.height };
+        if (free(rect)) { spot = rect; break; }
+      }
+    }
+    if (!spot && label.hideable) continue; // nowhere honest to stand: yield
+    if (!spot) spot = home; // a hunter/gate name is never dropped outright
+    placed.push({ ...label, ...spot });
+  }
+  return placed;
+}
+
+function drawEntityLabels(ctx, state, geo) {
+  for (const label of layoutEntityLabels(ctx, state, geo)) {
+    ctx.save();
+    // Leader line only when the pill had to travel from its sprite.
+    const nearX = Math.max(label.x, Math.min(label.x + label.width, label.anchorX));
+    const nearY = Math.max(label.y, Math.min(label.y + label.height, label.anchorY));
+    if (Math.hypot(nearX - label.anchorX, nearY - label.anchorY) > 20) {
+      ctx.strokeStyle = label.stroke;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(label.anchorX, label.anchorY);
+      ctx.lineTo(nearX, nearY);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(label.anchorX, label.anchorY, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = label.stroke;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    roundRect(ctx, label.x, label.y, label.width, label.height, label.height / 2);
+    ctx.fillStyle = label.fill;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,138,92,0.9)';
+    ctx.strokeStyle = label.stroke;
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    ctx.fillStyle = '#ffd9c4';
+    ctx.font = label.font;
+    ctx.fillStyle = label.ink;
     ctx.textAlign = 'center';
-    ctx.fillText(label, labelX + labelWidth / 2, labelY + 14);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(label.text, label.x + label.width / 2, label.y + label.textDy);
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function drawPlayer(ctx, state, geo) {
@@ -813,17 +967,23 @@ function drawPlayer(ctx, state, geo) {
   if (blink) ctx.globalAlpha = 0.45;
   // Lantern light pool.
   const light = ctx.createRadialGradient(x, y, 0, x, y, cell * 2.1);
-  light.addColorStop(0, 'rgba(255,205,110,0.34)');
+  light.addColorStop(0, 'rgba(255,205,110,0.42)');
   light.addColorStop(1, 'rgba(255,205,110,0)');
   ctx.fillStyle = light;
   ctx.beginPath();
   ctx.arc(x, y, cell * 2.1, 0, Math.PI * 2);
   ctx.fill();
-  // Shadow.
+  // Shadow, ringed in lantern gold so the cartographer is the first
+  // thing the eye finds, even at thumbnail size.
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath();
   ctx.ellipse(x, geo.oy + player.y * cell + cell * 0.34, cell * 0.3, cell * 0.11, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = `rgba(255,217,122,${0.75 + 0.25 * Math.sin(state.time * 3.2)})`;
+  ctx.lineWidth = Math.max(2, cell * 0.055);
+  ctx.beginPath();
+  ctx.ellipse(x, geo.oy + player.y * cell + cell * 0.34, cell * 0.36, cell * 0.14, 0, 0, Math.PI * 2);
+  ctx.stroke();
   // Cloak.
   const sway = player.moving ? Math.sin(player.walkCycle) * cell * 0.04 : 0;
   ctx.beginPath();
@@ -1051,7 +1211,20 @@ function drawSidebar(ctx, state) {
       : 'The Cinder Wisp hunts every depth',
     inner, y + 584,
   );
-  // Controls live on the help panel (H) and the labelled buttons below.
+  // Controls, one quiet line under the buttons — the relics kept their
+  // room and a first-time cartographer still never has to guess. The full
+  // list lives on the help panel (H).
+  const controls = 'WASD / click move · Shift sprint · Space lantern · H help';
+  let controlSize = 13.5;
+  ctx.font = `700 ${controlSize}px ${SANS}`;
+  while (ctx.measureText(controls).width > width - 24 && controlSize > 10.5) {
+    controlSize -= 0.5;
+    ctx.font = `700 ${controlSize}px ${SANS}`;
+  }
+  ctx.fillStyle = '#9fb4c7';
+  ctx.textAlign = 'center';
+  ctx.fillText(controls, x + width / 2, y + height - 13);
+  ctx.textAlign = 'left';
 }
 
 function drawMinimap(ctx, state, x, y, width, height) {
@@ -1230,12 +1403,19 @@ function drawTitle(ctx, state) {
 function drawWin(ctx, state) {
   ctx.fillStyle = 'rgba(5,7,11,0.45)';
   ctx.fillRect(BOARD.x - 10, BOARD.y - 10, BOARD.width + 20, BOARD.height + 20);
-  panel(ctx, 205, 168, 570, 462, 'rgba(12,16,24,0.96)');
+  panel(ctx, 198, 160, 584, 478, 'rgba(12,16,24,0.96)');
   ctx.textAlign = 'center';
   const campaignDone = state.screen === SCREEN_CAMPAIGN || state.levelIndex >= LEVELS.length - 1;
   ctx.fillStyle = '#f4e3bb';
-  ctx.font = `700 40px ${SERIF}`;
-  ctx.fillText(campaignDone ? 'THE ATLAS IS WHOLE' : 'THROUGH THE DAWN GATE!', 490, 240);
+  // The headline is fitted to the panel, never allowed to touch its edges.
+  const headline = campaignDone ? 'THE ATLAS IS WHOLE' : 'THROUGH THE DAWN GATE!';
+  let headlineSize = 40;
+  ctx.font = `700 ${headlineSize}px ${SERIF}`;
+  while (ctx.measureText(headline).width > 516 && headlineSize > 24) {
+    headlineSize -= 1;
+    ctx.font = `700 ${headlineSize}px ${SERIF}`;
+  }
+  ctx.fillText(headline, 490, 240);
   ctx.fillStyle = '#e8b34b';
   ctx.font = `italic 600 20px ${SERIF}`;
   ctx.fillText(campaignDone ? 'Every depth charted, every ember home.' : `${state.level.name} — charted and sealed in ink.`, 490, 276);

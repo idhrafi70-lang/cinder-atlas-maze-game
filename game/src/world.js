@@ -753,19 +753,16 @@ export function update(state, intent, dt) {
     state.streak.count = 0;
     state.streak.multiplier = 1;
   }
-  // Ash gates flipping: a stone grind and a floater when the slab moves
-  // somewhere the atlas has already charted.
+  // Ash gates flipping: a stone grind when the slab moves somewhere the
+  // atlas has already charted. No floating note — the gate's own pill
+  // already names the flip, and two copies of one label is clutter.
   state.maze.ashGates.forEach((gate, i) => {
     const open = ashGateState(gate, state.time).open;
     if (state.ashOpenPrev && state.ashOpenPrev[i] !== open) {
       state.ashOpenPrev[i] = open;
       const charted = state.charted[cellIndex(state.maze, gate.ax, gate.ay)] > 0
         || state.charted[cellIndex(state.maze, gate.bx, gate.by)] > 0;
-      if (charted) {
-        floater(state, (gate.ax + gate.bx) / 2 + 0.5, (gate.ay + gate.by) / 2 + 0.1,
-          open ? 'ASH GATE OPEN' : 'ASH GATE SHUT', open ? '#a8e6b0' : '#ffb59d');
-        state.events.push('ash-gate');
-      }
+      if (charted) state.events.push('ash-gate');
     }
   });
   movePlayer(state, intent, dt);

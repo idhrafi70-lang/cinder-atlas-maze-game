@@ -54,6 +54,12 @@ Tools of the trade:
 - **New atlas** (N on the title) — re-carve all six depths from a fresh
   seed; unlocks and best charts stay. P pauses, H opens help.
 
+The board stays readable however crowded a chase gets: every name pill
+(hunter, Dawn Gate, ash gates, warps) is laid out as one system by
+priority, moving to the nearest free spot with a leader line rather than
+stacking on a sprite, a warning or another label, and the controls ride
+one quiet line under the sidebar buttons.
+
 ## Run it
 
 ```sh
