@@ -11,17 +11,17 @@ export const SIDEBAR = { x: 898, y: 24, width: 348, height: 672 };
 // and every one of them is faster than the last depth's.
 // `par` is the seconds a clean first chart should take; stars grade against it.
 export const LEVELS = [
-  { name: 'Ember Steps', cols: 15, rows: 10, embers: 3, shards: 4, wisps: 1, braid: 0.16, par: 55,
+  { name: 'Ember Steps', cols: 15, rows: 10, embers: 3, shards: 4, wisps: 1, ashGates: 1, braid: 0.16, par: 55,
     palette: { floorA: '#22303a', floorB: '#1d2a33', wallTop: '#4d6a72', wallSide: '#2c4249', ink: '#e8b34b', glow: '#ffb84d' } },
-  { name: 'Soot Galleries', cols: 17, rows: 11, embers: 4, shards: 5, wisps: 1, braid: 0.13, par: 80,
+  { name: 'Soot Galleries', cols: 17, rows: 11, embers: 4, shards: 5, wisps: 1, ashGates: 2, braid: 0.13, par: 80,
     palette: { floorA: '#2a2b3d', floorB: '#232434', wallTop: '#5d5f86', wallSide: '#383a56', ink: '#f0c05a', glow: '#ffc46b' } },
-  { name: 'The Verdigris Deep', cols: 19, rows: 12, embers: 4, shards: 5, wisps: 2, braid: 0.11, par: 105,
+  { name: 'The Verdigris Deep', cols: 19, rows: 12, embers: 4, shards: 5, wisps: 2, ashGates: 2, braid: 0.11, par: 105,
     palette: { floorA: '#17302c', floorB: '#132824', wallTop: '#3f7d6b', wallSide: '#254c40', ink: '#ffd166', glow: '#ffcf5c' } },
-  { name: 'Cinder Vaults', cols: 21, rows: 13, embers: 5, shards: 6, wisps: 2, braid: 0.10, par: 135,
+  { name: 'Cinder Vaults', cols: 21, rows: 13, embers: 5, shards: 6, wisps: 2, ashGates: 3, braid: 0.10, par: 135,
     palette: { floorA: '#33231f', floorB: '#2b1d1a', wallTop: '#8a5a44', wallSide: '#57382b', ink: '#ffcf6e', glow: '#ffab4a' } },
-  { name: 'Ashen Observatory', cols: 23, rows: 14, embers: 5, shards: 7, wisps: 3, braid: 0.09, par: 165,
+  { name: 'Ashen Observatory', cols: 23, rows: 14, embers: 5, shards: 7, wisps: 3, ashGates: 3, braid: 0.09, par: 165,
     palette: { floorA: '#1d2440', floorB: '#181e36', wallTop: '#55639c', wallSide: '#333d66', ink: '#ffd97a', glow: '#ffc95e' } },
-  { name: 'Heart of the Atlas', cols: 25, rows: 15, embers: 6, shards: 8, wisps: 3, braid: 0.08, par: 200,
+  { name: 'Heart of the Atlas', cols: 25, rows: 15, embers: 6, shards: 8, wisps: 3, ashGates: 4, braid: 0.08, par: 200,
     palette: { floorA: '#2e1a33', floorB: '#26162b', wallTop: '#7a4d8f', wallSide: '#4c2f5c', ink: '#ffe08a', glow: '#ffb84d' } },
 ];
 
@@ -59,3 +59,33 @@ export const SCORE = {
   untouchedBonus: 250, // no Cinder Wisp ever touched you
 };
 export const WARP = { cooldownSeconds: 2.5 };
+
+// Ash gates sit only on braid shortcuts, so the spanning-tree corridors always
+// stay open: with every ash gate shut the maze is still fully chartable, and
+// the gate is a timed gamble on a shortcut, never a lock on the only route.
+export const ASH_GATE = { periodSeconds: 9, openSeconds: 5.5, telegraphSeconds: 2 };
+
+// Ember streak: chain ember/shard pickups inside the window to raise the
+// score multiplier x1 -> x2 -> x3. A Cinder Wisp touch breaks the chain.
+export const STREAK = { windowSeconds: 12, maxMultiplier: 3 };
+
+// Relic draft: clearing a depth offers 1 of 3 relics from this pool of eight.
+// Each one changes how the remaining depths play and shows in the sidebar.
+export const RELICS = [
+  { id: 'heart', icon: '♥', name: 'Ember Heart', short: 'Ember Heart', colour: '#ff6b6b',
+    desc: '+1 maximum heart, mended at once. The Wisp must burn you four times.' },
+  { id: 'lantern', icon: '✦', name: 'Deep Lantern', short: 'Deep Lantern', colour: '#ffd166',
+    desc: '+1 lantern charge every depth, and each pulse sparks farther, longer.' },
+  { id: 'chalk', icon: '✎', name: 'Endless Chalk', short: 'Endless Chalk', colour: '#e8eef4',
+    desc: 'Chalk never runs out. Mark every tried turning in the atlas.' },
+  { id: 'boots', icon: '»', name: 'Swift Boots', short: 'Swift Boots', colour: '#7fd08c',
+    desc: 'Sprint 18% faster and drain stamina slower. Outrun the hunt.' },
+  { id: 'veil', icon: '☾', name: 'Ashen Veil', short: 'Ashen Veil', colour: '#b78cff',
+    desc: 'Cinder Wisps smoulder 2.5s longer after each hunt burst.' },
+  { id: 'lens', icon: '◆', name: 'Crystal Lens', short: 'Crystal Lens', colour: '#54d8c8',
+    desc: 'Cinder shards pay double score. Detours become the route.' },
+  { id: 'fuse', icon: '🔥', name: 'Long Fuse', short: 'Long Fuse', colour: '#ff9a3d',
+    desc: 'Ember streak window grows from 12s to 18s. Chain pickups at x3.' },
+  { id: 'brazier', icon: '◎', name: 'Open Brazier', short: 'Open Brazier', colour: '#cdb2ff',
+    desc: 'Warp braziers never cool down. Fold the maze back and forth.' },
+];

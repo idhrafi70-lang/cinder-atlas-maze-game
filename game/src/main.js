@@ -7,7 +7,8 @@ import { render, buttonsFor, cellAtPoint } from './render.js';
 import { buildShot } from './shots.js';
 import {
   newGame, startLevel, update, walkTo, toggleChalk, useLantern, useWarp,
-  SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN, SCREEN_FAILED,
+  openDraft, chooseRelic, grantRelic, resetRun, ashBlocked,
+  SCREEN_TITLE, SCREEN_PLAY, SCREEN_WIN, SCREEN_FAILED, SCREEN_DRAFT,
 } from './world.js';
 import { findPath } from './maze.js';
 import { wakeAudio, playEvent, setSoundOn, updateAudio } from './audio.js';
@@ -56,7 +57,7 @@ function save() {
 
 function beginLevel(index) {
   startLevel(state, index);
-  status.textContent = `Depth ${index + 1}, ${state.level.name}. Gather ${state.level.embers} embers to open the Dawn Gate. The Cinder Wisp hunts you — guard your 3 hearts.`;
+  status.textContent = `Depth ${index + 1}, ${state.level.name}. Gather ${state.level.embers} embers to open the Dawn Gate, chain pickups into a streak, mind the cycling ash gates. The Cinder Wisp hunts you — guard your hearts.`;
 }
 
 /** A fresh atlas: every depth re-carves from a new seed. Unlocks and best
@@ -71,12 +72,22 @@ function newAtlas() {
 
 function handleButton(button) {
   if (!button || button.locked) return false;
-  if (button.id === 'start') beginLevel(state.levelIndex);
+  if (button.id === 'relic') {
+    if (chooseRelic(state, button.index)) {
+      status.textContent = state.message;
+      save();
+    }
+  } else if (button.id === 'start') { resetRun(state); beginLevel(state.levelIndex); }
   else if (button.id === 'level') {
+    resetRun(state);
     state.levelIndex = button.level;
     startLevel(state, button.level);
     state.screen = SCREEN_TITLE;
-  } else if (button.id === 'next') beginLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
+  } else if (button.id === 'next') {
+    // Clearing a depth drafts a relic before the next one begins.
+    if (!openDraft(state)) beginLevel(Math.min(LEVELS.length - 1, state.levelIndex + 1));
+    else status.textContent = 'Relic draft: choose 1 of 3 relics, click a card or press 1, 2 or 3.';
+  }
   else if (button.id === 'restart') beginLevel(state.levelIndex);
   else if (button.id === 'menu') {
     startLevel(state, state.levelIndex);
@@ -100,15 +111,17 @@ function onAction(action, point) {
     state.helpOpen = !state.helpOpen;
     if (state.soundOn) playEvent('ui');
   } else if (action === 'new-seed' && state.screen === SCREEN_TITLE) newAtlas();
-  else if (action === 'restart' && state.screen !== SCREEN_TITLE) beginLevel(state.levelIndex);
+  else if (action === 'restart' && state.screen !== SCREEN_TITLE && state.screen !== SCREEN_DRAFT) beginLevel(state.levelIndex);
   else if (action === 'sound') {
     state.soundOn = !state.soundOn;
     setSoundOn(state.soundOn);
     save();
   } else if (action === 'confirm') {
-    if (state.screen === SCREEN_TITLE) beginLevel(state.levelIndex);
+    if (state.screen === SCREEN_TITLE) { resetRun(state); beginLevel(state.levelIndex); }
     else if (state.screen === SCREEN_FAILED) beginLevel(state.levelIndex);
-    else if (state.screen === SCREEN_WIN && state.levelIndex < LEVELS.length - 1) beginLevel(state.levelIndex + 1);
+    else if (state.screen === SCREEN_WIN && state.levelIndex < LEVELS.length - 1) {
+      if (!openDraft(state)) beginLevel(state.levelIndex + 1);
+    }
   } else if (action === 'menu' && state.helpOpen) {
     state.helpOpen = false;
   } else if (action === 'menu' && state.paused) {
@@ -116,7 +129,10 @@ function onAction(action, point) {
   } else if (action === 'menu' && state.screen === SCREEN_PLAY) {
     startLevel(state, state.levelIndex);
     state.screen = SCREEN_TITLE;
+  } else if (action === 'level' && state.screen === SCREEN_DRAFT && point < 3) {
+    if (chooseRelic(state, point)) { status.textContent = state.message; save(); }
   } else if (action === 'level' && state.screen === SCREEN_TITLE && point < state.unlocked) {
+    resetRun(state);
     state.levelIndex = point;
     startLevel(state, point);
     state.screen = SCREEN_TITLE;
@@ -156,7 +172,7 @@ if (shot) {
       ? cellAtPoint(state, input.hover.x, input.hover.y)
       : null;
     state.previewPath = state.hoverCell && !state.paused && !state.helpOpen
-      ? findPath(state.maze, { x: state.player.cellX, y: state.player.cellY }, state.hoverCell)
+      ? findPath(state.maze, { x: state.player.cellX, y: state.player.cellY }, state.hoverCell, ashBlocked(state))
       : [];
     if (state.soundOn) {
       updateAudio(state.screen === SCREEN_PLAY
@@ -173,4 +189,4 @@ if (shot) {
 }
 
 // A small handle for automated playtests; the game itself never reads it.
-window.__cinder = { state, startLevel: beginLevel, walkTo, useLantern, useWarp, toggleChalk, update };
+window.__cinder = { state, startLevel: beginLevel, walkTo, useLantern, useWarp, toggleChalk, update, openDraft, chooseRelic, grantRelic, resetRun };

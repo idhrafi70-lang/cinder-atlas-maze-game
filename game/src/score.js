@@ -30,8 +30,10 @@ export function currentObjective(state, distances = null, indexOf = null) {
 
 /** Full score breakdown for the run as it stands right now. */
 export function scoreBreakdown(state, chartedShareValue) {
-  const embers = state.embersTaken * SCORE.ember;
-  const shards = state.shardsTaken * SCORE.shard;
+  // Pickups are priced when taken, streak multiplier and relics included;
+  // the flat rate is only a fallback for a state that never priced them.
+  const embers = state.emberScore ?? state.embersTaken * SCORE.ember;
+  const shards = state.shardScore ?? state.shardsTaken * SCORE.shard;
   const ink = Math.round(chartedShareValue * SCORE.chartedPoint);
   const speed = state.screen === 'win' || state.screen === 'campaign'
     ? Math.max(0, Math.round((state.level.par - state.seconds) * SCORE.parSecondBonus))
@@ -44,6 +46,7 @@ export function scoreBreakdown(state, chartedShareValue) {
     ink,
     speed,
     untouched,
+    streakBest: state.streak ? state.streak.best : 0,
     total: embers + shards + ink + speed + untouched,
   };
 }
@@ -65,6 +68,8 @@ export function medalsFor(state, chartedShareValue) {
   if (state.shardsTaken >= state.level.shards) medals.push('Every shard found');
   if (state.seconds <= state.level.par) medals.push('Under par');
   if (state.lanternUses === 0) medals.push('No lantern needed');
+  if (state.streak && state.streak.best >= 3) medals.push('Ember streak x3');
+  if ((state.relics || []).length >= 3) medals.push('Relic bearer');
   return medals;
 }
 

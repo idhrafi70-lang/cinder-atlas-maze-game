@@ -1,9 +1,9 @@
-// Screenshot scenes behind ?shot=cover|play|gate|win. Each one plays the real
+// Screenshot scenes behind ?shot=cover|draft|gate|win. Each one plays the real
 // rules forward with an autopilot (shortest routes to the embers, then the
 // gate) at a fixed step, so the frame is what a real run looks like and the
 // same seed always gives the same frame. Nothing is staged or composited.
 
-import { startLevel, update, walkTo, toggleChalk, useLantern, useWarp, say, SCREEN_PLAY } from './world.js';
+import { startLevel, update, walkTo, toggleChalk, useLantern, useWarp, say, grantRelic, openDraft, chooseRelic, ashBlocked, SCREEN_PLAY } from './world.js';
 import { findPath, distancesFrom, cellIndex, isDeadEnd } from './maze.js';
 
 const STEP = 1 / 30;
@@ -53,7 +53,7 @@ function nearestEmber(state) {
   let bestLength = Infinity;
   for (const ember of state.maze.embers) {
     if (ember.taken) continue;
-    const length = findPath(state.maze, from, ember).length;
+    const length = findPath(state.maze, from, ember, ashBlocked(state)).length;
     if (length < bestLength) {
       bestLength = length;
       best = ember;
@@ -78,7 +78,7 @@ function nearestShard(state) {
   let bestLength = Infinity;
   for (const shard of state.maze.shards) {
     if (shard.taken) continue;
-    const length = findPath(state.maze, from, shard).length;
+    const length = findPath(state.maze, from, shard, ashBlocked(state)).length;
     if (length < bestLength) {
       bestLength = length;
       best = shard;
@@ -120,49 +120,50 @@ function settle(state, seconds) {
 
 /** Build the named scene into the state, ready to render one frame. */
 export function buildShot(state, name) {
-  if (name === 'play') {
+  if (name === 'draft') {
+    // Clear depth one for real, then open the relic draft it earns.
     startLevel(state, 0);
-    gatherEmbers(state, 1);
-    // Chalk two tried turnings on the way, then pulse the lantern.
-    const marks = [state.trail[3], state.trail[9]].filter((idx) => idx !== undefined);
-    for (const idx of marks) {
-      toggleChalk(state, { x: idx % state.maze.cols, y: Math.floor(idx / state.maze.cols) });
-    }
-    const next = nearestEmber(state);
-    if (next) {
-      drive(state, next, 8, (s) => s.steps > 25);
-      state.hoverCell = { x: next.x, y: next.y };
-      state.previewPath = findPath(
-        state.maze, { x: state.player.cellX, y: state.player.cellY }, next,
-      );
-    }
-    useLantern(state);
+    gatherEmbers(state, state.level.embers);
+    drive(state, state.maze.gate, 180);
     settle(state, 0.4);
-    waitForWisp(state, 5, 4.5); // depth one's hunter, closing through the maze
+    openDraft(state);
   } else if (name === 'gate') {
+    // Deep in the Ashen Observatory with two relics fitted, streak lit,
+    // ash gates cycling on the shortcuts and the Dawn Gate standing open.
     startLevel(state, 4);
+    grantRelic(state, 'heart');
+    grantRelic(state, 'lens');
     collectShards(state, 2);
     gatherEmbers(state, state.level.embers);
     drive(state, state.maze.gate, 120, (s) =>
-      findPath(s.maze, { x: s.player.cellX, y: s.player.cellY }, s.maze.gate).length <= 7);
+      findPath(s.maze, { x: s.player.cellX, y: s.player.cellY }, s.maze.gate, ashBlocked(s)).length <= 7);
     state.previewPath = findPath(
-      state.maze, { x: state.player.cellX, y: state.player.cellY }, state.maze.gate,
+      state.maze, { x: state.player.cellX, y: state.player.cellY }, state.maze.gate, ashBlocked(state),
     );
     useLantern(state);
     settle(state, 0.4);
   } else if (name === 'win') {
-    startLevel(state, 1);
-    collectShards(state, 3);
+    // A real campaign beat: clear depth one, draft the offered relic,
+    // then chart depth two to the gate — victory panel, relic and all.
+    startLevel(state, 0);
     gatherEmbers(state, state.level.embers);
     drive(state, state.maze.gate, 180);
+    if (openDraft(state)) chooseRelic(state, 0);
+    collectShards(state, 3);
+    gatherEmbers(state, state.level.embers);
+    drive(state, state.maze.gate, 240);
     settle(state, 0.6);
   } else {
-    // cover: mid-chart in the Verdigris Deep — embers and shards gathered,
-    // the far warp brazier used for real, route preview and lantern lit,
-    // and a Cinder Wisp caught in the act of hunting the cartographer.
+    // cover: mid-chart in the Verdigris Deep with three relics fitted —
+    // embers and shards gathered into a burning streak, the far warp
+    // brazier used for real, ash gates cycling, route preview and lantern
+    // lit, and a Cinder Wisp caught in the act of hunting.
     startLevel(state, 2);
-    gatherEmbers(state, 3);
-    collectShards(state, 2);
+    grantRelic(state, 'heart');
+    grantRelic(state, 'lantern');
+    grantRelic(state, 'fuse');
+    gatherEmbers(state, 2);
+    collectShards(state, 1);
     const farBrazier = state.maze.portals[1];
     if (farBrazier) {
       drive(state, farBrazier, 160);
@@ -173,22 +174,22 @@ export function buildShot(state, name) {
     for (const idx of marks) {
       toggleChalk(state, { x: idx % state.maze.cols, y: Math.floor(idx / state.maze.cols) });
     }
+    // Chain two quick pickups so the streak pill burns at x2 or better,
+    // then stand and let the hunter run the corridors to you.
+    collectShards(state, state.shardsTaken + 1);
+    gatherEmbers(state, state.embersTaken + 1);
     const next = nearestEmber(state);
     if (next) {
-      drive(state, next, 14, (s) => s.steps > 128);
       state.hoverCell = { x: next.x, y: next.y };
       state.previewPath = findPath(
-        state.maze, { x: state.player.cellX, y: state.player.cellY }, next,
+        state.maze, { x: state.player.cellX, y: state.player.cellY }, next, ashBlocked(state),
       );
     }
     useLantern(state);
-    // The cover is the chase itself: stand, let the nearest hunter run the
-    // corridors to you, and catch it mid-hunt — red route telegraphed,
-    // warning lit, hearts on show.
     waitForWisp(state, 4, 3.6);
     say(state, state.hearts === 1
       ? 'The Cinder Wisp hunts you — one heart left!'
-      : 'The Cinder Wisp hunts you — guard your hearts!', 6);
+      : 'The Cinder Wisp hunts you — guard your hearts and the streak!', 6);
   }
   state.events.length = 0;
   return state;

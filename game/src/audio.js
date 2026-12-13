@@ -180,6 +180,19 @@ export function playEvent(event) {
       tone({ frequency: 196, seconds: 0.16, volume: 0.1, type: 'square' });
       tone({ frequency: 185, seconds: 0.2, volume: 0.09, type: 'square', delay: 0.1 });
       break;
+    case 'streak': // a rising sparkle, brighter at the cap
+      [1046.5, 1318.5, 1567.98].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.22, volume: 0.09, delay: i * 0.05, type: 'triangle' }));
+      break;
+    case 'relic': // the draft pick: a small fanfare of fitted brass
+      [523.25, 659.25, 880, 1046.5].forEach((frequency, i) =>
+        tone({ frequency, seconds: 0.5, volume: 0.11, delay: i * 0.09, type: 'triangle' }));
+      noiseBurst({ seconds: 0.3, volume: 0.025, frequency: 3600 });
+      break;
+    case 'ash-gate': // stone grinding on stone
+      noiseBurst({ seconds: 0.28, volume: 0.07, frequency: 320 });
+      tone({ frequency: 98, endFrequency: 65, seconds: 0.3, volume: 0.08, type: 'sine' });
+      break;
     case 'win':
       [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((frequency, i) =>
         tone({ frequency, seconds: 0.85, volume: 0.14, delay: i * 0.13, type: 'triangle' }));

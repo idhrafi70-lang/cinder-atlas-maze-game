@@ -4,6 +4,7 @@
 // the chart has loops to gamble on instead of one forced corridor.
 
 import { makeRandom, shuffleWith } from './random.js';
+import { ASH_GATE } from './config.js';
 
 export const DIRS = [
   { dx: 0, dy: -1, wall: 'n', opposite: 's' },
@@ -63,11 +64,17 @@ export function carveMaze(level, seed) {
   }
   shuffleWith(random, innerWalls);
   const openings = Math.floor(innerWalls.length * level.braid);
+  // Braid openings are remembered: they are the only corridors an ash gate
+  // may sit on, because the carved spanning tree underneath stays connected
+  // even with every ash gate shut.
+  const braidEdges = [];
   for (let i = 0; i < openings; i += 1) {
     const [cell, dir] = innerWalls[i];
     cell.walls[dir.wall] = false;
     at(cell.x + dir.dx, cell.y + dir.dy).walls[dir.opposite] = false;
+    braidEdges.push({ ax: cell.x, ay: cell.y, bx: cell.x + dir.dx, by: cell.y + dir.dy });
   }
+  maze.braidEdges = braidEdges;
 
   maze.start = { x: 0, y: rows - 1 };
   const distances = distancesFrom(maze, maze.start);
@@ -80,6 +87,7 @@ export function carveMaze(level, seed) {
   maze.portals = placePortals(maze, distances, random);
   maze.shards = placeShards(maze, level.shards || 0, distances, random);
   maze.wispHomes = placeWispHomes(maze, level.wisps, distances, random);
+  maze.ashGates = placeAshGates(maze, level.ashGates || 0, random);
   return maze;
 }
 
@@ -196,23 +204,75 @@ function placeWispHomes(maze, count, distances, random) {
 }
 
 /** Open neighbours of a cell, as {x, y} list. */
-export function openNeighbours(maze, x, y) {
+export function openNeighbours(maze, x, y, blocked = null) {
   const cell = maze.cells[cellIndex(maze, x, y)];
   const out = [];
   for (const dir of DIRS) {
-    if (!cell.walls[dir.wall]) out.push({ x: x + dir.dx, y: y + dir.dy });
+    const nx = x + dir.dx;
+    const ny = y + dir.dy;
+    if (!cell.walls[dir.wall] && !(blocked && blocked(x, y, nx, ny))) out.push({ x: nx, y: ny });
   }
   return out;
 }
 
+/** The ash gate on the edge between two cells, if any. */
+export function ashGateOn(maze, ax, ay, bx, by) {
+  return (maze.ashGates || []).find((g) =>
+    (g.ax === ax && g.ay === ay && g.bx === bx && g.by === by)
+    || (g.ax === bx && g.ay === by && g.bx === ax && g.by === ay)) || null;
+}
+
+/** An ash gate's rhythm at a moment: open, shut, and how long until it
+ * flips. The last telegraphSeconds before a flip the cracks glow and a
+ * countdown shows, so nobody is ever surprised by the slab. */
+export function ashGateState(gate, time) {
+  const cycle = ((time + gate.phase) % ASH_GATE.periodSeconds + ASH_GATE.periodSeconds)
+    % ASH_GATE.periodSeconds;
+  const open = cycle < ASH_GATE.openSeconds;
+  const secondsToToggle = open
+    ? ASH_GATE.openSeconds - cycle
+    : ASH_GATE.periodSeconds - cycle;
+  return { open, secondsToToggle, telegraph: secondsToToggle <= ASH_GATE.telegraphSeconds };
+}
+
+/** Ash gates on braid shortcuts, spread apart, each on its own phase. The
+ * all-shut check is belt and braces: braid edges are extra loops over the
+ * spanning tree, so shutting them all can never strand a cell — verified
+ * here anyway, dropping any gate that would. */
+function placeAshGates(maze, count, random) {
+  if (!count || !maze.braidEdges || maze.braidEdges.length === 0) return [];
+  const candidates = shuffleWith(random, [...maze.braidEdges]);
+  const picked = [];
+  for (const edge of candidates) {
+    if (picked.length >= count) break;
+    const mx = (edge.ax + edge.bx) / 2;
+    const my = (edge.ay + edge.by) / 2;
+    if (picked.every((g) => Math.abs((g.ax + g.bx) / 2 - mx) + Math.abs((g.ay + g.by) / 2 - my) >= 4)) {
+      picked.push({ ...edge, phase: random() * ASH_GATE.periodSeconds });
+    }
+  }
+  for (const edge of candidates) {
+    if (picked.length >= count) break;
+    if (!picked.some((g) => g.ax === edge.ax && g.ay === edge.ay && g.bx === edge.bx && g.by === edge.by)) {
+      picked.push({ ...edge, phase: random() * ASH_GATE.periodSeconds });
+    }
+  }
+  const allShut = (ax, ay, bx, by) => picked.some((g) =>
+    (g.ax === ax && g.ay === ay && g.bx === bx && g.by === by)
+    || (g.ax === bx && g.ay === by && g.bx === ax && g.by === ay));
+  const reached = distancesFrom(maze, maze.start, allShut);
+  if (reached.some((d) => d < 0)) return [];
+  return picked;
+}
+
 /** Breadth-first walking distances from one cell to every cell. */
-export function distancesFrom(maze, from) {
+export function distancesFrom(maze, from, blocked = null) {
   const distances = new Array(maze.cols * maze.rows).fill(-1);
   const queue = [from];
   distances[cellIndex(maze, from.x, from.y)] = 0;
   for (let head = 0; head < queue.length; head += 1) {
     const current = queue[head];
-    for (const next of openNeighbours(maze, current.x, current.y)) {
+    for (const next of openNeighbours(maze, current.x, current.y, blocked)) {
       const idx = cellIndex(maze, next.x, next.y);
       if (distances[idx] === -1) {
         distances[idx] = distances[cellIndex(maze, current.x, current.y)] + 1;
@@ -226,7 +286,7 @@ export function distancesFrom(maze, from) {
 /** Shortest walking route between two cells, start excluded, goal included.
  * Returns [] when already there or unreachable. Powers click-to-walk, the
  * lantern hint, wisp patrols and the screenshot autopilot. */
-export function findPath(maze, from, to) {
+export function findPath(maze, from, to, blocked = null) {
   if (from.x === to.x && from.y === to.y) return [];
   const parent = new Map();
   const queue = [from];
@@ -234,7 +294,7 @@ export function findPath(maze, from, to) {
   for (let head = 0; head < queue.length; head += 1) {
     const current = queue[head];
     if (current.x === to.x && current.y === to.y) break;
-    for (const next of openNeighbours(maze, current.x, current.y)) {
+    for (const next of openNeighbours(maze, current.x, current.y, blocked)) {
       const idx = cellIndex(maze, next.x, next.y);
       if (!parent.has(idx)) {
         parent.set(idx, current);
@@ -255,7 +315,7 @@ export function findPath(maze, from, to) {
 /** Is the continuous point (in cell units) inside a wall? Walls are the
  * half-cell bands between cells, so a point is solid when it sits in a band
  * whose wall stands. Used for smooth movement collision. */
-export function pointInWall(maze, px, py) {
+export function pointInWall(maze, px, py, blocked = null) {
   const cx = Math.floor(px);
   const cy = Math.floor(py);
   if (cx < 0 || cy < 0 || cx >= maze.cols || cy >= maze.rows) return true;
@@ -263,14 +323,18 @@ export function pointInWall(maze, px, py) {
   const fy = py - cy;
   const cell = maze.cells[cellIndex(maze, cx, cy)];
   const band = 0.14; // half-thickness of a drawn wall, in cells
-  if (fx < band && cell.walls.w) return true;
-  if (fx > 1 - band && cell.walls.e) return true;
-  if (fy < band && cell.walls.n) return true;
-  if (fy > 1 - band && cell.walls.s) return true;
+  // A shut ash gate is as solid as a wall in its doorway band.
+  const shut = (dx, dy) => blocked && blocked(cx, cy, cx + dx, cy + dy);
+  if (fx < band && (cell.walls.w || shut(-1, 0))) return true;
+  if (fx > 1 - band && (cell.walls.e || shut(1, 0))) return true;
+  if (fy < band && (cell.walls.n || shut(0, -1))) return true;
+  if (fy > 1 - band && (cell.walls.s || shut(0, 1))) return true;
   // Corner posts: where a vertical and horizontal wall meet, the corner
   // square is solid so the player cannot clip through the join diagonally.
   const nearX = fx < band ? 'w' : fx > 1 - band ? 'e' : null;
   const nearY = fy < band ? 'n' : fy > 1 - band ? 's' : null;
-  if (nearX && nearY && (cell.walls[nearX] || cell.walls[nearY])) return true;
+  const nearShut = (nearX === 'w' && shut(-1, 0)) || (nearX === 'e' && shut(1, 0))
+    || (nearY === 'n' && shut(0, -1)) || (nearY === 's' && shut(0, 1));
+  if (nearX && nearY && (cell.walls[nearX] || cell.walls[nearY] || nearShut)) return true;
   return false;
 }

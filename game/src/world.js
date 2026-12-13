@@ -2,8 +2,8 @@
 // in, the clock and the step count. Pure simulation — input arrives as
 // intents, drawing and sound read the state and the events it emits.
 
-import { LEVELS, PLAYER, WISP, HEARTS, LANTERN, MAX_CHALK, WARP } from './config.js';
-import { carveMaze, cellIndex, findPath, distancesFrom, pointInWall, isDeadEnd } from './maze.js';
+import { LEVELS, PLAYER, WISP, HEARTS, LANTERN, MAX_CHALK, WARP, RELICS, STREAK, SCORE } from './config.js';
+import { carveMaze, cellIndex, findPath, distancesFrom, pointInWall, isDeadEnd, ashGateOn, ashGateState } from './maze.js';
 import { scoreBreakdown, gradeFor } from './score.js';
 import { makeRandom } from './random.js';
 
@@ -12,6 +12,7 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_WIN = 'win';
 export const SCREEN_FAILED = 'failed';
 export const SCREEN_CAMPAIGN = 'campaign';
+export const SCREEN_DRAFT = 'draft';
 
 export function newGame(seedBase = 20261212) {
   const state = {
@@ -26,6 +27,8 @@ export function newGame(seedBase = 20261212) {
     events: [],
     message: '',
     messageUntil: 0,
+    relics: [], // relic ids drafted between depths; they ride the whole run
+    draftOffers: [], // the 1-of-3 on the table after a cleared depth
   };
   startLevel(state, 0);
   state.screen = SCREEN_TITLE;
@@ -58,8 +61,13 @@ export function startLevel(state, levelIndex) {
   state.seconds = 0;
   state.steps = 0;
   state.started = false;
-  state.hearts = HEARTS;
-  state.maxHearts = HEARTS;
+  if (!state.relics) state.relics = [];
+  state.draftOffers = [];
+  state.maxHearts = HEARTS + (hasRelic(state, 'heart') ? 1 : 0);
+  state.hearts = state.maxHearts;
+  state.streak = { count: 0, multiplier: 1, until: 0, best: 0 };
+  state.emberScore = 0;
+  state.shardScore = 0;
   state.wispThreat = 0; // 0 calm .. 1 the wisp is on you (drives vignette + music)
   state.nearestWispCells = 99; // BFS cells to the nearest hunter
   state.embersTaken = 0;
@@ -68,7 +76,7 @@ export function startLevel(state, levelIndex) {
   state.lanternUses = 0;
   state.warpsUsed = 0;
   state.gateOpen = false;
-  state.lanternCharges = LANTERN.startCharges;
+  state.lanternCharges = LANTERN.startCharges + (hasRelic(state, 'lantern') ? 1 : 0);
   state.hintPath = [];
   state.hintUntil = 0;
   state.walkPath = [];
@@ -101,10 +109,11 @@ export function startLevel(state, levelIndex) {
   revealAround(state, maze.start.x, maze.start.y, 1);
   markStepped(state, maze.start.x, maze.start.y);
   state.screen = SCREEN_PLAY;
+  state.ashOpenPrev = maze.ashGates.map((gate) => ashGateState(gate, 0).open);
   if (levelIndex === 0) {
-    say(state, 'WASD or click to move. Gather 3 embers — and dodge the Cinder Wisp: it hunts you, and a touch costs 1 of your 3 hearts.', 5.5);
+    say(state, 'WASD or click to move. Gather 3 embers, chain pickups for a streak — and dodge the Cinder Wisp: a touch costs 1 of your 3 hearts and breaks the streak.', 5.5);
   } else {
-    say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers. ${level.wisps} Cinder Wisp${level.wisps === 1 ? '' : 's'} hunt${level.wisps === 1 ? 's' : ''} you — guard your 3 hearts.`, 4.5);
+    say(state, `Depth ${levelIndex + 1} — ${level.name}. Gather ${level.embers} embers. ${level.wisps} Cinder Wisp${level.wisps === 1 ? '' : 's'} hunt${level.wisps === 1 ? 's' : ''} you; ${maze.ashGates.length} ash gate${maze.ashGates.length === 1 ? '' : 's'} cycle${maze.ashGates.length === 1 ? 's' : ''} on the shortcuts — watch the glowing cracks.`, 4.5);
   }
   return state;
 }
@@ -112,6 +121,114 @@ export function startLevel(state, levelIndex) {
 export function say(state, text, seconds = 3.2) {
   state.message = text;
   state.messageUntil = state.time + seconds;
+}
+
+export function hasRelic(state, id) {
+  return (state.relics || []).includes(id);
+}
+
+export function streakWindow(state) {
+  return STREAK.windowSeconds + (hasRelic(state, 'fuse') ? 6 : 0);
+}
+
+/** Blocked-edge predicate for shut ash gates at the current moment. An
+ * entity already in the doorway (within 0.62 cells of the slab) is never
+ * trapped by a closing gate — it may finish crossing. */
+export function ashBlocked(state, ignoreNear = null) {
+  return (ax, ay, bx, by) => {
+    const gate = ashGateOn(state.maze, ax, ay, bx, by);
+    if (!gate || ashGateState(gate, state.time).open) return false;
+    if (ignoreNear) {
+      const mx = (gate.ax + gate.bx) / 2 + 0.5;
+      const my = (gate.ay + gate.by) / 2 + 0.5;
+      if (Math.hypot(ignoreNear.x - mx, ignoreNear.y - my) < 0.62) return false;
+    }
+    return true;
+  };
+}
+
+/** Chain a pickup into the ember streak and price it: first pickup x1,
+ * the next inside the window x2, then x3 at the cap. Returns the points. */
+function awardPickup(state, kind, cx, cy) {
+  const streak = state.streak;
+  streak.count = state.time <= streak.until ? streak.count + 1 : 1;
+  streak.multiplier = Math.min(STREAK.maxMultiplier, streak.count);
+  streak.best = Math.max(streak.best, streak.multiplier);
+  streak.until = state.time + streakWindow(state);
+  const base = kind === 'ember' ? SCORE.ember : SCORE.shard;
+  const lens = kind === 'shard' && hasRelic(state, 'lens') ? 2 : 1;
+  const points = base * streak.multiplier * lens;
+  if (kind === 'ember') state.emberScore += points;
+  else state.shardScore += points;
+  if (streak.multiplier > 1) {
+    floater(state, cx + 0.5, cy - 0.25, `STREAK x${streak.multiplier}!`, '#ff9a3d');
+    state.events.push('streak');
+  }
+  return points;
+}
+
+export function breakStreak(state) {
+  if (state.streak && state.streak.multiplier > 1) {
+    floater(state, state.player.x, state.player.y - 0.85, 'STREAK BROKEN', '#ff8a5c');
+  }
+  if (state.streak) {
+    state.streak.count = 0;
+    state.streak.multiplier = 1;
+    state.streak.until = 0;
+  }
+}
+
+/** Draft three distinct relics the run does not own yet, seeded so the
+ * same run always sees the same table. */
+function makeDraftOffers(state) {
+  const pool = RELICS.filter((relic) => !hasRelic(state, relic.id));
+  const random = makeRandom((state.seedBase ^ ((state.levelIndex + 1) * 2654435761)
+    ^ (state.relics.length * 40503)) >>> 0);
+  const offers = [];
+  while (offers.length < Math.min(3, pool.length)) {
+    const pick = pool[Math.floor(random() * pool.length)];
+    if (!offers.includes(pick.id)) offers.push(pick.id);
+  }
+  return offers;
+}
+
+/** Open the relic draft between a cleared depth and the next one. */
+export function openDraft(state) {
+  if (state.levelIndex >= LEVELS.length - 1) return false;
+  if (!state.draftOffers || state.draftOffers.length === 0) {
+    state.draftOffers = makeDraftOffers(state);
+  }
+  if (state.draftOffers.length === 0) return false;
+  state.screen = SCREEN_DRAFT;
+  state.events.push('ui');
+  return true;
+}
+
+/** Take a relic onto the run, applying its instant effects. */
+export function grantRelic(state, id) {
+  if (hasRelic(state, id)) return false;
+  state.relics.push(id);
+  if (id === 'heart') { state.maxHearts += 1; state.hearts += 1; }
+  if (id === 'lantern') state.lanternCharges += 1;
+  return true;
+}
+
+/** Pick from the draft table and descend with the new relic fitted. */
+export function chooseRelic(state, index) {
+  const id = (state.draftOffers || [])[index];
+  if (!id) return false;
+  grantRelic(state, id);
+  const relic = RELICS.find((r) => r.id === id);
+  startLevel(state, state.levelIndex + 1);
+  say(state, `${relic.icon} ${relic.name} fitted — ${relic.desc}`, 4.5);
+  state.events.push('relic');
+  return true;
+}
+
+/** A fresh run from the title leaves drafted relics behind. */
+export function resetRun(state) {
+  state.relics = [];
+  state.draftOffers = [];
 }
 
 function revealAround(state, cx, cy, radius) {
@@ -142,7 +259,7 @@ export function chartedShare(state) {
 export function walkTo(state, cell) {
   if (state.screen !== SCREEN_PLAY) return;
   const from = { x: state.player.cellX, y: state.player.cellY };
-  state.walkPath = findPath(state.maze, from, cell);
+  state.walkPath = findPath(state.maze, from, cell, ashBlocked(state));
   if (state.walkPath.length > 0) state.events.push('walk-order');
 }
 
@@ -151,7 +268,7 @@ export function toggleChalk(state, cell) {
   const idx = cellIndex(state.maze, cell.x, cell.y);
   if (state.chalk.has(idx)) {
     state.chalk.delete(idx);
-  } else if (state.chalk.size < MAX_CHALK) {
+  } else if (hasRelic(state, 'chalk') || state.chalk.size < MAX_CHALK) {
     state.chalk.add(idx);
   } else {
     say(state, 'Out of chalk — right-click a mark to rub it out.');
@@ -173,7 +290,7 @@ export function useLantern(state) {
   let target = state.maze.gate;
   if (!state.gateOpen) {
     let bestDistance = Infinity;
-    const distances = distancesFrom(state.maze, from);
+    const distances = distancesFrom(state.maze, from, ashBlocked(state));
     for (const ember of state.maze.embers) {
       if (ember.taken) continue;
       const d = distances[cellIndex(state.maze, ember.x, ember.y)];
@@ -185,8 +302,10 @@ export function useLantern(state) {
   }
   state.lanternCharges -= 1;
   state.lanternUses += 1;
-  state.hintPath = findPath(state.maze, from, target).slice(0, LANTERN.hintCells);
-  state.hintUntil = state.time + LANTERN.hintSeconds;
+  const deep = hasRelic(state, 'lantern');
+  state.hintPath = findPath(state.maze, from, target, ashBlocked(state))
+    .slice(0, LANTERN.hintCells + (deep ? 8 : 0));
+  state.hintUntil = state.time + LANTERN.hintSeconds + (deep ? 2.5 : 0);
   revealAround(state, from.x, from.y, 2);
   state.events.push('hint');
   say(state, state.gateOpen ? 'The lantern sparks toward the Dawn Gate.' : 'The lantern sparks toward the nearest ember.');
@@ -220,7 +339,7 @@ export function useWarp(state) {
   state.player.cellX = other.x;
   state.player.cellY = other.y;
   state.player.invulnerableUntil = Math.max(state.player.invulnerableUntil, state.time + 1.2);
-  state.portalCooldownUntil = state.time + WARP.cooldownSeconds;
+  state.portalCooldownUntil = state.time + (hasRelic(state, 'brazier') ? 0 : WARP.cooldownSeconds);
   state.portalFlashUntil = state.time + 0.7;
   state.warpsUsed += 1;
   state.walkPath = [];
@@ -257,15 +376,16 @@ function floater(state, x, y, text, colour = '#ffd97a') {
 
 function collides(state, px, py) {
   const r = PLAYER.radius;
+  const blocked = ashBlocked(state, state.player);
   return (
-    pointInWall(state.maze, px - r, py - r) ||
-    pointInWall(state.maze, px + r, py - r) ||
-    pointInWall(state.maze, px - r, py + r) ||
-    pointInWall(state.maze, px + r, py + r) ||
-    pointInWall(state.maze, px, py - r) ||
-    pointInWall(state.maze, px, py + r) ||
-    pointInWall(state.maze, px - r, py) ||
-    pointInWall(state.maze, px + r, py)
+    pointInWall(state.maze, px - r, py - r, blocked) ||
+    pointInWall(state.maze, px + r, py - r, blocked) ||
+    pointInWall(state.maze, px - r, py + r, blocked) ||
+    pointInWall(state.maze, px + r, py + r, blocked) ||
+    pointInWall(state.maze, px, py - r, blocked) ||
+    pointInWall(state.maze, px, py + r, blocked) ||
+    pointInWall(state.maze, px - r, py, blocked) ||
+    pointInWall(state.maze, px + r, py, blocked)
   );
 }
 
@@ -302,9 +422,10 @@ function movePlayer(state, intent, dt) {
     dy /= length;
   }
   const sprinting = intent.sprint && player.stamina > 0.02;
-  if (sprinting) player.stamina = Math.max(0, player.stamina - dt * 0.45);
+  const boots = hasRelic(state, 'boots');
+  if (sprinting) player.stamina = Math.max(0, player.stamina - dt * (boots ? 0.3 : 0.45));
   else player.stamina = Math.min(1, player.stamina + dt * 0.22);
-  const speed = sprinting ? PLAYER.sprintSpeed : PLAYER.speed;
+  const speed = sprinting ? PLAYER.sprintSpeed * (boots ? 1.18 : 1) : PLAYER.speed;
   if (dx !== 0) player.facing = dx > 0 ? 1 : -1;
   player.walkCycle += dt * (sprinting ? 13 : 9);
   state.started = true;
@@ -331,8 +452,9 @@ function onEnterCell(state, cx, cy) {
     if (!shard.taken && shard.x === cx && shard.y === cy) {
       shard.taken = true;
       state.shardsTaken += 1;
+      const points = awardPickup(state, 'shard', cx, cy);
       burst(state, cx + 0.5, cy + 0.5, '#7fe7dc', 18, 1.9);
-      floater(state, cx + 0.5, cy + 0.15, `Shard +150 (${state.shardsTaken}/${state.level.shards})`, '#7fe7dc');
+      floater(state, cx + 0.5, cy + 0.15, `Shard +${points} (${state.shardsTaken}/${state.level.shards})`, '#7fe7dc');
       state.events.push('shard');
       if (state.shardsTaken >= state.level.shards) {
         say(state, 'Every cinder shard found — a perfect detour!', 4);
@@ -362,12 +484,13 @@ function onEnterCell(state, cx, cy) {
     if (!ember.taken && ember.x === cx && ember.y === cy) {
       ember.taken = true;
       state.embersTaken += 1;
+      const points = awardPickup(state, 'ember', cx, cy);
       const mended = state.hearts < state.maxHearts;
       if (mended) state.hearts += 1; // an ember's warmth mends one heart
       state.checkpoint = { x: cx, y: cy };
       state.lanternCharges = Math.min(5, state.lanternCharges + 1);
       burst(state, cx + 0.5, cy + 0.5, '#ffb84d', 22, 2.0);
-      floater(state, cx + 0.5, cy + 0.2, `Ember ${state.embersTaken}/${state.level.embers}${mended ? ' · +1 ♥' : ''}`);
+      floater(state, cx + 0.5, cy + 0.2, `Ember ${state.embersTaken}/${state.level.embers} +${points}${mended ? ' · +1 ♥' : ''}`);
       state.events.push('ember');
       if (state.embersTaken >= state.level.embers && !state.gateOpen) {
         state.gateOpen = true;
@@ -411,6 +534,7 @@ function winLevel(state) {
     previous.score = state.finalScore;
     previous.grade = state.grade;
   }
+  state.draftOffers = state.levelIndex < LEVELS.length - 1 ? makeDraftOffers(state) : [];
   burst(state, state.player.x, state.player.y, '#ffe08a', 46, 3.0);
   burst(state, state.maze.gate.x + 0.5, state.maze.gate.y + 0.5, '#ffb84d', 30, 2.2);
   state.events.push('win');
@@ -461,7 +585,8 @@ function moveWisps(state, dt) {
   const player = state.player;
   const huntRange = WISP.huntRange + state.levelIndex * 2;
   // One BFS from the player prices every hunter's distance through the maze.
-  const fromPlayer = distancesFrom(state.maze, { x: player.cellX, y: player.cellY });
+  const blocked = ashBlocked(state);
+  const fromPlayer = distancesFrom(state.maze, { x: player.cellX, y: player.cellY }, blocked);
   let nearestCells = 99;
   let anyHunting = false;
 
@@ -479,7 +604,7 @@ function moveWisps(state, dt) {
       wisp.huntClock += dt;
       if (wisp.huntClock >= WISP.huntBurstSeconds) {
         wisp.huntClock = 0;
-        wisp.smoulderUntil = state.time + WISP.smoulderSeconds;
+        wisp.smoulderUntil = state.time + WISP.smoulderSeconds + (hasRelic(state, 'veil') ? 2.5 : 0);
         wisp.smouldering = true;
         wisp.hunting = false;
         wisp.path = [];
@@ -502,25 +627,38 @@ function moveWisps(state, dt) {
       if (state.time >= wisp.repathAt || wisp.path.length === 0) {
         wisp.repathAt = state.time + WISP.repathSeconds;
         if (retreating) {
-          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, wisp.home);
+          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, wisp.home, blocked);
         } else if (wisp.hunting) {
           wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY },
-            { x: player.cellX, y: player.cellY });
+            { x: player.cellX, y: player.cellY }, blocked);
         } else if (wisp.path.length === 0) {
           // Patrol: drift to a far cell until the lantern comes in range.
-          const distances = distancesFrom(state.maze, { x: wisp.cellX, y: wisp.cellY });
+          const distances = distancesFrom(state.maze, { x: wisp.cellX, y: wisp.cellY }, blocked);
           const far = state.maze.cells.filter(
             (cell) => distances[cellIndex(state.maze, cell.x, cell.y)] >= 9,
           );
           const target = far[Math.floor(state.random() * far.length)] ?? state.maze.gate;
-          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, target);
+          wisp.path = findPath(state.maze, { x: wisp.cellX, y: wisp.cellY }, target, blocked);
         }
       }
       // Steer cell centre to cell centre; in the player's own cell (or the
       // next one) lunge straight at the lantern.
       let tx;
       let ty;
-      const next = wisp.path[0];
+      let next = wisp.path[0];
+      // A shut ash gate holds the hunter too: if its next corridor just
+      // slammed and it is not already in the doorway, it waits for the
+      // repath to send it the long way round.
+      if (next && blocked(wisp.cellX, wisp.cellY, next.x, next.y)) {
+        const gate = ashGateOn(state.maze, wisp.cellX, wisp.cellY, next.x, next.y);
+        const mx = gate ? (gate.ax + gate.bx) / 2 + 0.5 : 0;
+        const my = gate ? (gate.ay + gate.by) / 2 + 0.5 : 0;
+        if (!gate || Math.hypot(wisp.x - mx, wisp.y - my) >= 0.62) {
+          wisp.path = [];
+          wisp.repathAt = 0;
+          next = undefined;
+        }
+      }
       if (next) { tx = next.x + 0.5; ty = next.y + 0.5; }
       else if (wisp.hunting) { tx = player.x; ty = player.y; }
       if (tx !== undefined) {
@@ -566,6 +704,7 @@ function moveWisps(state, dt) {
         && state.screen === SCREEN_PLAY) {
       state.hearts -= 1;
       state.wispHits += 1;
+      breakStreak(state);
       state.shakeUntil = state.time + 0.45;
       player.invulnerableUntil = state.time + 2.2;
       // The hunter recoils home; its pack hangs back a beat. You get air.
@@ -610,6 +749,25 @@ export function update(state, intent, dt) {
 
   if (state.screen !== SCREEN_PLAY) return;
   if (state.started) state.seconds += dt;
+  if (state.streak && state.streak.count > 0 && state.time > state.streak.until) {
+    state.streak.count = 0;
+    state.streak.multiplier = 1;
+  }
+  // Ash gates flipping: a stone grind and a floater when the slab moves
+  // somewhere the atlas has already charted.
+  state.maze.ashGates.forEach((gate, i) => {
+    const open = ashGateState(gate, state.time).open;
+    if (state.ashOpenPrev && state.ashOpenPrev[i] !== open) {
+      state.ashOpenPrev[i] = open;
+      const charted = state.charted[cellIndex(state.maze, gate.ax, gate.ay)] > 0
+        || state.charted[cellIndex(state.maze, gate.bx, gate.by)] > 0;
+      if (charted) {
+        floater(state, (gate.ax + gate.bx) / 2 + 0.5, (gate.ay + gate.by) / 2 + 0.1,
+          open ? 'ASH GATE OPEN' : 'ASH GATE SHUT', open ? '#a8e6b0' : '#ffb59d');
+        state.events.push('ash-gate');
+      }
+    }
+  });
   movePlayer(state, intent, dt);
   if (state.screen === SCREEN_PLAY) moveWisps(state, dt);
 }

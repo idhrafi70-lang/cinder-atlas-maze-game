@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/idhrafi70-lang/cinder-atlas-maze-game/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/idhrafi70-lang/cinder-atlas-maze-game/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200?utm_source=github&utm_medium=readme&utm_campaign=best-maze-game-20261212-1200)
 
-**Cinder Atlas** — chart the ashen maze, gather the embers, open the Dawn Gate.
+**Cinder Atlas — outrun the Cinder Wisp, draft relics, chain ember streaks, open the Dawn Gate**
 
 You are the little cartographer with the lantern. Six seeded depths of maze
 wait below, each larger and darker than the last. Every corridor you walk
@@ -12,6 +12,20 @@ inks itself onto your atlas (the map at the right fills as you go), but the
 embers you need hide in dead ends worth the detour, and the Dawn Gate stays
 sealed until every ember is gathered. Each run is timed and step-counted,
 graded with stars against par, and your best chart of every depth is kept.
+
+Clear a depth and the **relic draft** offers 1 of 3 relics from a pool of
+eight — Ember Heart (+1 max heart), Deep Lantern, Endless Chalk, Swift
+Boots, Ashen Veil (wisps smoulder longer), Crystal Lens (shards pay
+double), Long Fuse (longer streak window), Open Brazier (warp never cools
+down) — fitted for every remaining depth and shown in the sidebar. Chain
+ember and shard pickups within 12 seconds to build an **ember streak**:
+score ×1, then ×2, then ×3, with the multiplier and its countdown burning
+in a pill over the board; a Wisp touch breaks the chain. And the
+shortcuts are not always open: **ash gates** — stone slabs with glowing
+cracks — cycle open and shut on the braid loops (1 on depth one, up to 4
+on depth six), telegraphing each flip with a two-second countdown. A shut
+gate blocks you and the Wisp alike, but it only ever guards a shortcut:
+the long way round always exists.
 
 And something hunts you down there. From the very first depth the **Cinder
 Wisp** — a red flame with angry eyes — pathfinds the real corridors to your
@@ -34,8 +48,9 @@ Tools of the trade:
 - **Chalk** (right-click) — mark an X on a turning you have already tried.
 - **Click-to-walk** — hover previews the dotted route, click and the
   cartographer walks it; WASD / arrow keys move by hand, Shift sprints.
-- **Score & grades** — embers, shards, ink, speed under par and an
-  untouched-by-cinder bonus, graded S/A/B/C with medals on the victory panel.
+- **Score & grades** — embers and shards priced by your streak multiplier
+  (and relics), ink, speed under par and an untouched-by-cinder bonus,
+  graded S/A/B/C with medals and your fitted relics on the victory panel.
 - **New atlas** (N on the title) — re-carve all six depths from a fresh
   seed; unlocks and best charts stay. P pauses, H opens help.
 

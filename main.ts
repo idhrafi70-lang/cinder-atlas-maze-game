@@ -4,8 +4,10 @@
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
 // judge reads, with the vendored make.fun library. Cinder Atlas is a maze game: chart six seeded
 // depths, gather the embers hidden in dead ends to open the Dawn Gate, outrun the red Cinder
-// Wisp that pathfinds the corridors to hunt you (three hearts, embers mend them), chalk
-// tried turnings and pulse the lantern for a hint, against the clock and the step count.
+// Wisp that pathfinds the corridors to hunt you (three hearts, embers mend them), draft 1 of
+// 3 relics from a pool of eight after each cleared depth, chain ember and shard pickups into
+// a score streak up to x3, slip the cycling ash gates on the shortcuts, chalk tried turnings
+// and pulse the lantern for a hint, against the clock and the step count.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

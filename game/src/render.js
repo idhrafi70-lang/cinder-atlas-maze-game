@@ -2,10 +2,10 @@
 // chart, and the title / victory panels. Canvas 2D only, no image assets —
 // every wall, flame and sprite is painted from the state each frame.
 
-import { STAGE, BOARD, SIDEBAR, LEVELS } from './config.js';
-import { cellIndex, distancesFrom } from './maze.js';
+import { STAGE, BOARD, SIDEBAR, LEVELS, RELICS } from './config.js';
+import { cellIndex, distancesFrom, ashGateState } from './maze.js';
 import { cellHash } from './random.js';
-import { chartedShare, formatTime, SCREEN_TITLE, SCREEN_WIN, SCREEN_CAMPAIGN, SCREEN_FAILED } from './world.js';
+import { chartedShare, formatTime, streakWindow, SCREEN_TITLE, SCREEN_WIN, SCREEN_CAMPAIGN, SCREEN_FAILED, SCREEN_DRAFT } from './world.js';
 import { currentObjective, scoreBreakdown, medalsFor, totalStars } from './score.js';
 
 const SERIF = 'Georgia, "Times New Roman", serif';
@@ -46,9 +46,13 @@ export function buttonsFor(state) {
   } else if (state.screen === SCREEN_FAILED) {
     buttons.push({ id: 'restart', x: 300, y: 512, width: 240, height: 54, label: 'Retry depth ↺' });
     buttons.push({ id: 'menu', x: 556, y: 512, width: 200, height: 54, label: 'Atlas menu' });
+  } else if (state.screen === SCREEN_DRAFT) {
+    (state.draftOffers || []).forEach((id, i) => {
+      buttons.push({ id: 'relic', index: i, relic: id, x: 150 + i * 340, y: 252, width: 300, height: 308, label: id });
+    });
   } else if (state.screen === SCREEN_WIN || state.screen === SCREEN_CAMPAIGN) {
     const last = state.levelIndex >= LEVELS.length - 1;
-    buttons.push({ id: last ? 'menu' : 'next', x: 300, y: 512, width: 240, height: 54, label: last ? 'Back to the atlas' : 'Next depth →' });
+    buttons.push({ id: last ? 'menu' : 'next', x: 300, y: 512, width: 240, height: 54, label: last ? 'Back to the atlas' : 'Draft a relic →' });
     buttons.push({ id: 'restart', x: 556, y: 512, width: 170, height: 54, label: 'Replay' });
     if (!last) buttons.push({ id: 'menu', x: 300, y: 578, width: 240, height: 44, label: 'Atlas menu' });
   } else {
@@ -140,7 +144,7 @@ function drawHeader(ctx, state) {
   ctx.font = `600 17px ${SANS}`;
   const objective = state.gateOpen
     ? 'The Dawn Gate stands open — run for the light, the Cinder Wisp is coming!'
-    : `Gather ${state.level.embers} embers to open the Dawn Gate · dodge the hunting Cinder Wisp`;
+    : `Gather ${state.level.embers} embers · chain a streak · ash gates cycle · dodge the Cinder Wisp`;
   ctx.fillText(objective, BOARD.x + 2, 78);
   ctx.textAlign = 'right';
   ctx.fillStyle = '#9fb4c7';
@@ -281,6 +285,7 @@ function drawMaze(ctx, state) {
   }
   ctx.stroke();
 
+  drawAshGates(ctx, state, geo);
   drawGate(ctx, state, geo);
   for (const shard of maze.shards) {
     if (!shard.taken) drawShard(ctx, state, geo, shard);
@@ -314,6 +319,8 @@ function drawMaze(ctx, state) {
   }
   ctx.globalAlpha = 1;
 
+  drawStreakPill(ctx, state);
+
   // Hover cell highlight.
   if (state.hoverCell && state.screen === 'play') {
     ctx.strokeStyle = 'rgba(255,217,122,0.85)';
@@ -321,6 +328,120 @@ function drawMaze(ctx, state) {
     roundRect(ctx, px(state.hoverCell.x) + 2, py(state.hoverCell.y) + 2, cell - 4, cell - 4, 6);
     ctx.stroke();
   }
+}
+
+
+/** Ash gates: stone slabs on the braid shortcuts, cycling open and shut.
+ * Open is a pale frame you can slip through; shut is a grey slab with
+ * glowing cracks; the last two seconds before a flip the cracks flare and
+ * a countdown pill names what is about to happen. */
+function drawAshGates(ctx, state, geo) {
+  const { cell } = geo;
+  for (const gate of state.maze.ashGates || []) {
+    const info = ashGateState(gate, state.time);
+    const mx = geo.ox + ((gate.ax + gate.bx) / 2 + 0.5) * cell;
+    const my = geo.oy + ((gate.ay + gate.by) / 2 + 0.5) * cell;
+    const vertical = gate.bx !== gate.ax; // passage runs east-west, slab stands vertical
+    const w = vertical ? cell * 0.36 : cell * 0.94;
+    const h = vertical ? cell * 0.94 : cell * 0.36;
+    ctx.save();
+    if (info.open) {
+      // Retracted into the floor: two ash posts and a faint threshold.
+      ctx.fillStyle = 'rgba(190,180,165,0.20)';
+      roundRect(ctx, mx - w / 2, my - h / 2, w, h, 4);
+      ctx.fill();
+      ctx.fillStyle = '#8d8272';
+      const post = cell * 0.16;
+      if (vertical) {
+        ctx.fillRect(mx - post / 2, my - h / 2 - post / 2, post, post);
+        ctx.fillRect(mx - post / 2, my + h / 2 - post / 2, post, post);
+      } else {
+        ctx.fillRect(mx - w / 2 - post / 2, my - post / 2, post, post);
+        ctx.fillRect(mx + w / 2 - post / 2, my - post / 2, post, post);
+      }
+    } else {
+      const slab = ctx.createLinearGradient(mx - w / 2, my - h / 2, mx + w / 2, my + h / 2);
+      slab.addColorStop(0, '#7a6f60');
+      slab.addColorStop(0.5, '#5d5347');
+      slab.addColorStop(1, '#453c33');
+      ctx.fillStyle = slab;
+      roundRect(ctx, mx - w / 2, my - h / 2, w, h, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,16,12,0.8)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // Glowing cracks: always lit when shut, flaring as the flip nears.
+    const flare = info.telegraph ? 0.65 + 0.35 * Math.sin(state.time * 10) : 0.75;
+    ctx.strokeStyle = info.open
+      ? `rgba(255,150,70,${(info.telegraph ? flare : 0.28).toFixed(2)})`
+      : `rgba(255,140,60,${flare.toFixed(2)})`;
+    ctx.lineWidth = Math.max(1.6, cell * 0.045);
+    ctx.lineCap = 'round';
+    const cracks = vertical
+      ? [[-0.08, -0.4, 0.06, -0.15], [0.06, -0.15, -0.05, 0.12], [-0.05, 0.12, 0.08, 0.4]]
+      : [[-0.4, -0.08, -0.15, 0.06], [-0.15, 0.06, 0.12, -0.05], [0.12, -0.05, 0.4, 0.08]];
+    ctx.beginPath();
+    for (const [x1, y1, x2, y2] of cracks) {
+      ctx.moveTo(mx + x1 * cell, my + y1 * cell);
+      ctx.lineTo(mx + x2 * cell, my + y2 * cell);
+    }
+    ctx.stroke();
+    // Name pill with the countdown, readable at thumbnail size.
+    const secs = Math.ceil(info.secondsToToggle);
+    const label = info.open
+      ? (info.telegraph ? `ASH GATE · SHUTS ${secs}` : 'ASH GATE OPEN')
+      : (info.telegraph ? `ASH GATE · OPENS ${secs}` : 'ASH GATE SHUT');
+    ctx.font = `900 ${Math.max(11, cell * 0.27)}px ${SANS}`;
+    const labelWidth = ctx.measureText(label).width + 14;
+    const labelX = Math.max(BOARD.x + 4, Math.min(BOARD.x + BOARD.width - labelWidth - 4, mx - labelWidth / 2));
+    const labelY = Math.max(BOARD.y + 4, Math.min(BOARD.y + BOARD.height - 24, my - h / 2 - 26));
+    roundRect(ctx, labelX, labelY, labelWidth, 20, 10);
+    ctx.fillStyle = info.open ? 'rgba(24,44,30,0.92)' : 'rgba(52,34,24,0.94)';
+    ctx.fill();
+    ctx.strokeStyle = info.open ? 'rgba(168,230,176,0.85)' : 'rgba(255,150,80,0.9)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = info.open ? '#c9f2d2' : '#ffd9c4';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, labelX + labelWidth / 2, labelY + 14);
+    ctx.restore();
+  }
+}
+
+/** The ember streak pill over the board: multiplier and the window left
+ * to chain the next pickup, impossible to miss while it burns. */
+function drawStreakPill(ctx, state) {
+  const streak = state.streak;
+  if (!streak || streak.count === 0 || state.time > streak.until || state.screen !== 'play') return;
+  const left = Math.max(0, streak.until - state.time);
+  const share = Math.min(1, left / streakWindow(state));
+  const hot = streak.multiplier >= 2;
+  const x = BOARD.x + 14;
+  const y = BOARD.y + 14;
+  const width = 252;
+  ctx.save();
+  roundRect(ctx, x, y, width, 52, 14);
+  ctx.fillStyle = hot ? 'rgba(96,40,6,0.94)' : 'rgba(40,30,20,0.88)';
+  ctx.fill();
+  ctx.strokeStyle = hot ? '#ffb84d' : 'rgba(232,179,75,0.55)';
+  ctx.lineWidth = hot ? 2.4 : 1.4;
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = hot ? '#ffe3b3' : '#e8dcc2';
+  ctx.font = `900 24px ${SANS}`;
+  ctx.fillText(`🔥 STREAK x${streak.multiplier}`, x + 16, y + 32);
+  ctx.font = `700 14px ${SANS}`;
+  ctx.fillStyle = '#ffcf9a';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${left.toFixed(0)}s`, x + width - 14, y + 32);
+  roundRect(ctx, x + 14, y + 40, width - 28, 7, 3);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fill();
+  roundRect(ctx, x + 14, y + 40, (width - 28) * share, 7, 3);
+  ctx.fillStyle = hot ? '#ffb84d' : '#c9a86a';
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawShard(ctx, state, geo, shard) {
@@ -782,44 +903,44 @@ function drawSidebar(ctx, state) {
   }
   ctx.textAlign = 'left';
 
-  drawMinimap(ctx, state, inner, y + 72, width - 40, 168);
+  drawMinimap(ctx, state, inner, y + 70, width - 40, 116);
 
   const share = chartedShare(state);
   ctx.textAlign = 'left';
   ctx.fillStyle = '#8fa6ba';
   ctx.font = `700 14px ${SANS}`;
-  ctx.fillText(`CHARTED ${Math.round(share * 100)}%`, inner, y + 262);
-  roundRect(ctx, inner, y + 270, width - 40, 12, 6);
+  ctx.fillText(`CHARTED ${Math.round(share * 100)}%`, inner, y + 208);
+  roundRect(ctx, inner, y + 216, width - 40, 12, 6);
   ctx.fillStyle = 'rgba(255,255,255,0.1)';
   ctx.fill();
-  roundRect(ctx, inner, y + 270, (width - 40) * share, 12, 6);
+  roundRect(ctx, inner, y + 216, (width - 40) * share, 12, 6);
   ctx.fillStyle = '#e8b34b';
   ctx.fill();
 
   const score = scoreBreakdown(state, share).total;
-  statBlock(ctx, inner, y + 308, '⏱ TIME', formatTime(state.seconds));
-  statBlock(ctx, inner + 108, y + 308, '👣 STEPS', String(state.steps));
-  statBlock(ctx, inner + 198, y + 308, '✦ SCORE', score.toLocaleString('en-US'), '#ffd97a');
+  statBlock(ctx, inner, y + 248, '⏱ TIME', formatTime(state.seconds));
+  statBlock(ctx, inner + 108, y + 248, '👣 STEPS', String(state.steps));
+  statBlock(ctx, inner + 198, y + 248, '✦ SCORE', score.toLocaleString('en-US'), '#ffd97a');
 
   ctx.fillStyle = '#8fa6ba';
   ctx.font = `700 14px ${SANS}`;
-  ctx.fillText(`EMBERS ${state.embersTaken} / ${state.level.embers}${state.gateOpen ? ' — GATE OPEN' : ''}`, inner, y + 380);
+  ctx.fillText(`EMBERS ${state.embersTaken}/${state.level.embers}${state.gateOpen ? ' · OPEN' : ''}`, inner, y + 316);
   ctx.fillStyle = '#7fe7dc';
-  ctx.fillText(`◆ SHARDS ${state.shardsTaken} / ${state.level.shards}`, inner + 190, y + 380);
+  ctx.fillText(`◆ SHARDS ${state.shardsTaken} / ${state.level.shards}`, inner + 190, y + 316);
   for (let i = 0; i < state.level.embers; i += 1) {
     const taken = i < state.embersTaken;
-    if (taken) flame(ctx, inner + 20 + i * 36, y + 404, 14, '#ff9a3d', state.time + i);
+    if (taken) flame(ctx, inner + 20 + i * 36, y + 338, 14, '#ff9a3d', state.time + i);
     else {
       ctx.strokeStyle = 'rgba(159,180,199,0.55)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(inner + 20 + i * 36, y + 404, 12, 0, Math.PI * 2);
+      ctx.arc(inner + 20 + i * 36, y + 338, 12, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
   for (let i = 0; i < state.level.shards; i += 1) {
     const sx = inner + 202 + i * 15;
-    const sy = y + 404;
+    const sy = y + 338;
     ctx.beginPath();
     ctx.moveTo(sx, sy - 9);
     ctx.lineTo(sx + 6, sy);
@@ -838,12 +959,12 @@ function drawSidebar(ctx, state) {
 
   ctx.fillStyle = '#8fa6ba';
   ctx.font = `700 14px ${SANS}`;
-  ctx.fillText(`✦ LANTERN ${state.lanternCharges}`, inner, y + 440);
-  ctx.fillText('SPRINT', inner + 150, y + 440);
-  roundRect(ctx, inner + 150, y + 448, 158, 10, 5);
+  ctx.fillText(`✦ LANTERN ${state.lanternCharges}`, inner, y + 370);
+  ctx.fillText('SPRINT', inner + 150, y + 370);
+  roundRect(ctx, inner + 150, y + 378, 158, 10, 5);
   ctx.fillStyle = 'rgba(255,255,255,0.1)';
   ctx.fill();
-  roundRect(ctx, inner + 150, y + 448, 158 * state.player.stamina, 10, 5);
+  roundRect(ctx, inner + 150, y + 378, 158 * state.player.stamina, 10, 5);
   ctx.fillStyle = '#7fd08c';
   ctx.fill();
 
@@ -853,7 +974,7 @@ function drawSidebar(ctx, state) {
   const objectiveCells = objective.kind === 'gate'
     ? distances[cellIndex(state.maze, state.maze.gate.x, state.maze.gate.y)]
     : objective.cells;
-  roundRect(ctx, inner - 6, y + 464, width - 28, 66, 10);
+  roundRect(ctx, inner - 6, y + 396, width - 28, 64, 10);
   ctx.fillStyle = 'rgba(255,196,92,0.08)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(232,179,75,0.35)';
@@ -875,10 +996,50 @@ function drawSidebar(ctx, state) {
   ctx.font = `700 16px ${SANS}`;
   checks.forEach((check, i) => {
     ctx.fillStyle = check.done ? '#7fd08c' : '#5f7488';
-    ctx.fillText(check.done ? '✓' : '○', inner + 4, y + 486 + i * 20);
+    ctx.fillText(check.done ? '✓' : '○', inner + 4, y + 418 + i * 20);
     ctx.fillStyle = check.done ? '#bfe8c8' : '#e8eef4';
-    ctx.fillText(check.text, inner + 30, y + 486 + i * 20);
+    ctx.fillText(check.text, inner + 30, y + 418 + i * 20);
   });
+
+  // Drafted relics, fitted for the rest of the run: icon and name, always
+  // on show so the build you chose is never a guess.
+  ctx.fillStyle = '#8fa6ba';
+  ctx.font = `700 14px ${SANS}`;
+  ctx.fillText('RELICS — DRAFT 1 AFTER EACH DEPTH', inner, y + 478);
+  const owned = (state.relics || [])
+    .map((id) => RELICS.find((relic) => relic.id === id)).filter(Boolean);
+  if (owned.length === 0) {
+    ctx.fillStyle = '#5f7488';
+    ctx.font = `600 14px ${SANS}`;
+    ctx.fillText('none yet — clear this depth to draft', inner, y + 498);
+  } else {
+    owned.forEach((relic, i) => {
+      const rx = inner + (i % 2) * 164;
+      const ry = y + 498 + Math.floor(i / 2) * 19;
+      ctx.fillStyle = relic.colour;
+      ctx.font = `800 15px ${SANS}`;
+      ctx.fillText(relic.icon, rx, ry);
+      ctx.fillStyle = '#f2e7cf';
+      ctx.font = `700 14px ${SANS}`;
+      ctx.fillText(relic.short, rx + 22, ry);
+    });
+  }
+
+  // Ember streak in the sidebar too: multiplier plus window bar.
+  const streak = state.streak || { count: 0, multiplier: 1, until: 0 };
+  const streakLive = streak.count > 0 && state.time <= streak.until;
+  ctx.font = `900 16px ${SANS}`;
+  ctx.fillStyle = streakLive && streak.multiplier >= 2 ? '#ffb84d' : '#c98a6a';
+  ctx.fillText(streakLive ? `🔥 STREAK x${streak.multiplier}` : '🔥 STREAK x1 — chain pickups', inner, y + 562);
+  roundRect(ctx, inner + 196, y + 550, 112, 10, 5);
+  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fill();
+  if (streakLive) {
+    roundRect(ctx, inner + 196, y + 550,
+      112 * Math.min(1, (streak.until - state.time) / streakWindow(state)), 10, 5);
+    ctx.fillStyle = '#ffb84d';
+    ctx.fill();
+  }
 
   // Hunter status: how many corridor cells away the nearest Cinder Wisp is.
   const wispNear = state.nearestWispCells <= 5 && state.screen === 'play';
@@ -886,18 +1047,11 @@ function drawSidebar(ctx, state) {
   ctx.fillStyle = wispNear ? '#ff8a5c' : '#c98a6a';
   ctx.fillText(
     state.screen === 'play'
-      ? `🔥 Cinder Wisp: ${state.nearestWispCells >= 99 ? '—' : `${state.nearestWispCells} cells away`}${wispNear ? ' — RUN!' : ''}`
-      : '🔥 The Cinder Wisp hunts every depth',
-    inner, y + 546,
+      ? `Cinder Wisp: ${state.nearestWispCells >= 99 ? '—' : `${state.nearestWispCells} cells away`}${wispNear ? ' — RUN!' : ''}`
+      : 'The Cinder Wisp hunts every depth',
+    inner, y + 584,
   );
-  ctx.fillStyle = '#c7d5e2';
-  ctx.font = `600 14px ${SANS}`;
-  const lines = [
-    'WASD / click — move · Shift — sprint',
-    'Space — lantern · E — warp brazier',
-    'Right-click — chalk · P pause · H help',
-  ];
-  lines.forEach((line, i) => ctx.fillText(line, inner, y + 563 + i * 13));
+  // Controls live on the help panel (H) and the labelled buttons below.
 }
 
 function drawMinimap(ctx, state, x, y, width, height) {
@@ -954,6 +1108,13 @@ function drawMinimap(ctx, state, x, y, width, height) {
     ctx.lineTo(cx - r, cy + r);
     ctx.stroke();
   }
+  for (const gate of maze.ashGates || []) {
+    const open = ashGateState(gate, state.time).open;
+    ctx.fillStyle = open ? '#a8e6b0' : '#ff9a3d';
+    const gx2 = ox + ((gate.ax + gate.bx) / 2 + 0.5) * cell;
+    const gy2 = oy + ((gate.ay + gate.by) / 2 + 0.5) * cell;
+    ctx.fillRect(gx2 - 3, gy2 - 3, 6, 6);
+  }
   for (const wisp of state.wisps) {
     ctx.fillStyle = wisp.smouldering ? '#a06a55' : '#ff4a2d';
     ctx.beginPath();
@@ -983,6 +1144,7 @@ function drawMinimap(ctx, state, x, y, width, height) {
 
 function drawButtons(ctx, state, hover) {
   for (const button of buttonsFor(state)) {
+    if (button.id === 'relic') continue;
     const hovered = hover && hover.x >= button.x && hover.x <= button.x + button.width &&
       hover.y >= button.y && hover.y <= button.y + button.height;
     roundRect(ctx, button.x, button.y, button.width, button.height, 12);
@@ -1032,15 +1194,15 @@ function drawTitle(ctx, state) {
   ctx.font = `600 19px ${SANS}`;
   const lines = [
     'You are the little cartographer with the lantern.',
-    'Every corridor you walk inks itself onto your atlas —',
-    'embers hide in dead ends, cinder shards reward the detour,',
-    'violet warp braziers fold the maze (press E) — and the red',
-    'Cinder Wisp hunts you through the corridors: a touch costs',
-    '1 of your 3 hearts, embers mend them, none left ends the depth.',
+    'Chain embers and shards into a streak up to x3, slip the',
+    'cycling ash gates on the shortcuts, warp at violet braziers',
+    '(press E) — and outrun the red Cinder Wisp: a touch costs',
+    '1 of your 3 hearts and breaks the streak. Clear a depth to',
+    'draft 1 of 3 relics that reshape the depths ahead.',
   ];
   lines.forEach((line, i) => ctx.fillText(line, 450, 282 + i * 25));
   // Feature chips: the whole game on one line, readable at a glance.
-  const chips = ['6 depths', 'Cinder Wisp hunts you', '3 hearts', 'warp braziers', 'cinder shards', 'score & grades'];
+  const chips = ['6 depths', 'relic draft', 'streak x3', 'ash gates', 'Cinder Wisp', '3 hearts'];
   ctx.font = `700 12.5px ${SANS}`;
   const chipWidths = chips.map((chip) => ctx.measureText(chip).width + 18);
   let chipX = 450 - (chipWidths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 6) / 2;
@@ -1107,8 +1269,18 @@ function drawWin(ctx, state) {
     490, 422,
   );
   ctx.fillText(
-    `Atlas inked ${Math.round(share * 100)}% · embers ${state.embersTaken}/${state.level.embers} · shards ${state.shardsTaken}/${state.level.shards} · warps ${state.warpsUsed}`,
+    `Atlas inked ${Math.round(share * 100)}% · embers ${state.embersTaken}/${state.level.embers} · shards ${state.shardsTaken}/${state.level.shards} · warps ${state.warpsUsed} · best streak x${breakdown.streakBest || 1}`,
     490, 448,
+  );
+  const ownedRelics = (state.relics || [])
+    .map((id) => RELICS.find((relic) => relic.id === id)).filter(Boolean);
+  ctx.fillStyle = '#ffe9bd';
+  ctx.font = `700 16px ${SANS}`;
+  ctx.fillText(
+    ownedRelics.length > 0
+      ? `Relics: ${ownedRelics.map((relic) => `${relic.icon} ${relic.short}`).join('  ·  ')}`
+      : 'Clear the depth, then draft 1 of 3 relics for what lies ahead.',
+    490, 472,
   );
   const medals = medalsFor(state, share);
   if (medals.length > 0) {
@@ -1120,14 +1292,103 @@ function drawWin(ctx, state) {
       medalSize -= 1;
       ctx.font = `700 ${medalSize}px ${SANS}`;
     }
-    ctx.fillText(medalText, 490, 476);
+    ctx.fillText(medalText, 490, 494);
   }
   const best = state.best[state.levelIndex];
-  if (best) {
+  if (best && medals.length === 0) {
     ctx.fillStyle = '#8fa6ba';
     ctx.font = `600 15px ${SANS}`;
-    ctx.fillText(`Best chart: ${formatTime(best.seconds)} · ${best.steps} steps · score ${(best.score || 0).toLocaleString('en-US')}`, 490, 498);
+    ctx.fillText(`Best chart: ${formatTime(best.seconds)} · ${best.steps} steps · score ${(best.score || 0).toLocaleString('en-US')}`, 490, 494);
   }
+}
+
+
+/** The relic draft between depths: three cards on the table, one pick.
+ * Click a card or press 1/2/3. Owned relics ride along the bottom. */
+function drawDraft(ctx, state, hover) {
+  ctx.fillStyle = 'rgba(5,7,11,0.78)';
+  ctx.fillRect(0, 0, STAGE.width, STAGE.height);
+  panel(ctx, 110, 96, 1060, 528, 'rgba(12,16,24,0.97)');
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f4e3bb';
+  ctx.font = `700 46px ${SERIF}`;
+  ctx.fillText('RELIC DRAFT', 640, 162);
+  ctx.fillStyle = '#e8b34b';
+  ctx.font = `italic 600 21px ${SERIF}`;
+  ctx.fillText(
+    `${state.level.name} cleared — choose 1 relic for the depths ahead (click, or press 1 / 2 / 3)`,
+    640, 196,
+  );
+  ctx.fillStyle = '#9fb4c7';
+  ctx.font = `600 16px ${SANS}`;
+  ctx.fillText(`Next: depth ${state.levelIndex + 2} of ${LEVELS.length} · ${LEVELS[state.levelIndex + 1].name} · ${LEVELS[state.levelIndex + 1].ashGates} ash gates · ${LEVELS[state.levelIndex + 1].wisps} Cinder Wisp${LEVELS[state.levelIndex + 1].wisps === 1 ? '' : 's'}`, 640, 224);
+
+  for (const button of buttonsFor(state)) {
+    if (button.id !== 'relic') continue;
+    const relic = RELICS.find((r) => r.id === button.relic);
+    if (!relic) continue;
+    const hovered = hover && hover.x >= button.x && hover.x <= button.x + button.width
+      && hover.y >= button.y && hover.y <= button.y + button.height;
+    ctx.save();
+    if (hovered) { ctx.shadowColor = relic.colour; ctx.shadowBlur = 26; }
+    roundRect(ctx, button.x, button.y, button.width, button.height, 18);
+    ctx.fillStyle = hovered ? 'rgba(52,44,30,0.98)' : 'rgba(24,30,42,0.98)';
+    ctx.fill();
+    ctx.restore();
+    roundRect(ctx, button.x, button.y, button.width, button.height, 18);
+    ctx.strokeStyle = relic.colour;
+    ctx.lineWidth = hovered ? 3.5 : 2;
+    ctx.stroke();
+    const cx = button.x + button.width / 2;
+    // Icon medallion.
+    ctx.beginPath();
+    ctx.arc(cx, button.y + 78, 46, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,196,92,0.13)';
+    ctx.fill();
+    ctx.strokeStyle = relic.colour;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = relic.colour;
+    ctx.font = '52px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(relic.icon, cx, button.y + 80);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#f7ecd2';
+    ctx.font = `700 29px ${SERIF}`;
+    ctx.fillText(relic.name, cx, button.y + 168);
+    // Description, wrapped to the card.
+    ctx.fillStyle = '#d7e2ec';
+    ctx.font = `600 18px ${SANS}`;
+    const words = relic.desc.split(' ');
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+      if (ctx.measureText(`${line} ${word}`).width > button.width - 44 && line) {
+        lines.push(line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    if (line) lines.push(line);
+    lines.forEach((text, i) => ctx.fillText(text, cx, button.y + 202 + i * 25));
+    // Key hint.
+    roundRect(ctx, cx - 52, button.y + button.height - 52, 104, 36, 18);
+    ctx.fillStyle = hovered ? '#ffb84d' : 'rgba(255,196,92,0.16)';
+    ctx.fill();
+    ctx.fillStyle = hovered ? '#33200a' : '#ffe9bd';
+    ctx.font = `900 19px ${SANS}`;
+    ctx.fillText(`Press ${button.index + 1}`, cx, button.y + button.height - 28);
+  }
+
+  const owned = (state.relics || [])
+    .map((id) => RELICS.find((relic) => relic.id === id)).filter(Boolean);
+  ctx.fillStyle = '#9fb4c7';
+  ctx.font = `600 16px ${SANS}`;
+  ctx.fillText(
+    owned.length > 0
+      ? `Already fitted: ${owned.map((relic) => `${relic.icon} ${relic.short}`).join('  ·  ')}`
+      : 'Your first relic — it rides every remaining depth.',
+    640, 600,
+  );
 }
 
 function drawFailed(ctx, state) {
@@ -1170,7 +1431,9 @@ function drawWispWarning(ctx, state) {
     const label = `⚠ CINDER WISP NEAR — ${state.nearestWispCells} CELLS · ♥ ${state.hearts}/${state.maxHearts}`;
     ctx.font = `900 19px ${SANS}`;
     const width = ctx.measureText(label).width + 40;
-    const x = BOARD.x + (BOARD.width - width) / 2;
+    const streakLive = state.streak && state.streak.count > 0 && state.time <= state.streak.until;
+    const centre = BOARD.x + BOARD.width / 2 + (streakLive ? 118 : 0);
+    const x = centre - width / 2;
     roundRect(ctx, x, BOARD.y + 12, width, 38, 19);
     ctx.fillStyle = `rgba(96,16,6,${0.82 + 0.18 * pulse})`;
     ctx.fill();
@@ -1179,7 +1442,7 @@ function drawWispWarning(ctx, state) {
     ctx.stroke();
     ctx.fillStyle = '#ffe3d3';
     ctx.textAlign = 'center';
-    ctx.fillText(label, BOARD.x + BOARD.width / 2, BOARD.y + 38);
+    ctx.fillText(label, centre, BOARD.y + 38);
   }
 }
 
@@ -1237,11 +1500,16 @@ function drawHelp(ctx, state) {
     ['', 'Outrun it, warp away, or wait for it to smoulder.'],
     ['Hearts', 'A touch costs 1 of 3 hearts and knocks you back. Embers'],
     ['', 'mend a heart. Lose all three and the depth ends — retry.'],
+    ['Streak', 'Chain ember/shard pickups within 12s: score x1, x2, then x3.'],
+    ['', 'A Wisp touch breaks the streak. The pill shows time left.'],
+    ['Ash gates', 'Stone slabs cycle on shortcuts, cracks glow before a flip.'],
+    ['', 'Shut gates block you and the Wisp — the long way always exists.'],
+    ['Relics', 'Clear a depth, draft 1 of 3 relics (click or keys 1/2/3).'],
     ['Score', 'Embers, shards, ink %, speed under par, untouched bonus.'],
     ['Keys', 'P pause · H help · R restart · M sound · N new atlas (title).'],
   ];
   rows.forEach(([name, text], i) => {
-    const y = 192 + i * 34;
+    const y = 184 + i * 27;
     ctx.fillStyle = '#e8b34b';
     ctx.font = `800 19px ${SANS}`;
     ctx.fillText(name, 348, y);
@@ -1252,7 +1520,7 @@ function drawHelp(ctx, state) {
   ctx.textAlign = 'center';
   ctx.fillStyle = '#9fb4c7';
   ctx.font = `600 16px ${SANS}`;
-  ctx.fillText('Press H or Esc to return to the maze', 640, 622);
+  ctx.fillText('Press H or Esc to return to the maze', 640, 628);
 }
 
 function drawPaused(ctx) {
@@ -1286,6 +1554,7 @@ export function render(ctx, state, hover) {
   if (state.screen === SCREEN_TITLE) drawTitle(ctx, state);
   if (state.screen === SCREEN_WIN || state.screen === SCREEN_CAMPAIGN) drawWin(ctx, state);
   if (state.screen === SCREEN_FAILED) drawFailed(ctx, state);
+  if (state.screen === SCREEN_DRAFT) drawDraft(ctx, state, hover);
   if (state.screen === 'play') drawMessage(ctx, state);
   drawButtons(ctx, state, hover);
   ctx.restore();
